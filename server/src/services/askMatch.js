@@ -15,9 +15,24 @@ const KNOWN_OUTSIDE_PLAYERS_RE =
 const REFUSAL_MESSAGE =
   'I cannot answer that from the stored match data. Available data only covers the live scoreboard, deliveries, batter and bowler figures, extras, wickets, and over-by-over stats recorded for this match.';
 
+function toPlain(doc) {
+  if (!doc) return null;
+  if (typeof doc.toObject === 'function') {
+    return doc.toObject({ getters: false, virtuals: false });
+  }
+  return { ...doc };
+}
+
 export function computeMatchFacts(match, balls = []) {
   const sortedBalls = [...balls].sort((a, b) => a.seq - b.seq);
-  const scores = Array.isArray(match.scores) ? match.scores : [];
+  const rawScores = Array.isArray(match.scores) ? match.scores : [];
+  const scores = rawScores.map((s) => {
+    const plain = toPlain(s);
+    if (plain && plain.extras) {
+      plain.extras = toPlain(plain.extras);
+    }
+    return plain;
+  });
   const inn1 = scores.find((s) => s.innings === 1) || null;
   const inn2 = scores.find((s) => s.innings === 2) || null;
   const activeScore = match.innings === 2 ? inn2 || inn1 : inn1;
@@ -370,6 +385,25 @@ export function buildAnswerPlan(question, facts) {
       answerable: true,
       factsPayload: { lastBall: lb },
       draft: `On ball ${lb.over}.${lb.ballInOver} (seq #${lb.seq}), ${lb.bowler} bowled to ${lb.batter} for ${detail}.`,
+    };
+  }
+
+  // Combined boundaries & extras question
+  if (/\b(boundar\w*|four|fours|six|sixes)\b/i.test(q) && /\b(extras?|wides?|no\s*balls?|noballs?|byes?|leg\s*byes?)\b/i.test(q)) {
+    const sc = facts.activeScore;
+    const ex = sc?.extras || { total: 0, wides: 0, noBalls: 0, byes: 0, legByes: 0 };
+    return {
+      answerable: true,
+      factsPayload: {
+        fours: facts.fours,
+        sixes: facts.sixes,
+        totalBoundaries: facts.totalBoundaries,
+        totalDeliveries: facts.totalDeliveries,
+        innings: sc?.innings ?? facts.innings,
+        battingTeam: sc?.battingTeam ?? facts.teamA?.shortName,
+        extras: ex,
+      },
+      draft: `In this cycle (${facts.totalDeliveries} deliveries), batters have hit ${facts.fours} four${facts.fours === 1 ? '' : 's'} and ${facts.sixes} six${facts.sixes === 1 ? '' : 'es'} (${facts.totalBoundaries} boundaries). ${sc?.battingTeam || 'The batting team'} have received ${ex.total} extra run${ex.total === 1 ? '' : 's'} in innings ${sc?.innings ?? facts.innings}: ${ex.wides} wides, ${ex.noBalls} no-balls, ${ex.byes} byes, and ${ex.legByes} leg-byes.`,
     };
   }
 
