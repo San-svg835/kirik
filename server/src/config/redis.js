@@ -20,7 +20,13 @@ export function createRedisPubSub({
     }
 
     try {
-      publisher = clientFactory({ url: redisUrl });
+      publisher = clientFactory({
+        url: redisUrl,
+        socket: {
+          connectTimeout: 1500,
+          reconnectStrategy: false,
+        },
+      });
       subscriber = publisher.duplicate();
 
       publisher.on('error', (err) => {
@@ -87,15 +93,31 @@ export function createRedisPubSub({
     connected = false;
     const tasks = [];
     if (subscriber) {
-      tasks.push(
-        subscriber
-          .unsubscribe(channel)
-          .catch(() => {})
-          .finally(() => subscriber.quit().catch(() => {}))
-      );
+      if (subscriber.isOpen) {
+        tasks.push(
+          subscriber
+            .unsubscribe(channel)
+            .catch(() => {})
+            .finally(() => subscriber.quit().catch(() => {}))
+        );
+      } else {
+        try {
+          subscriber.disconnect?.();
+        } catch {
+          // ignore
+        }
+      }
     }
     if (publisher) {
-      tasks.push(publisher.quit().catch(() => {}));
+      if (publisher.isOpen) {
+        tasks.push(publisher.quit().catch(() => {}));
+      } else {
+        try {
+          publisher.disconnect?.();
+        } catch {
+          // ignore
+        }
+      }
     }
     await Promise.all(tasks);
     publisher = null;
