@@ -82,4 +82,11 @@ export const api = {
     apiRequest(`/api/matches/${encodeURIComponent(id)}/predictions`),
   leaderboard: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/leaderboard`),
+  chatHistory: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/chat`),
+  sendChat: (id, text) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
 };

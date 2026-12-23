@@ -4,6 +4,7 @@ import { assertRequiredEnv, env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { ensureDemoMatch, onBallSimulated, startSimulatorLoop, stopAllSimulators } from './services/simulator.js';
 import { createWsHub } from './services/wsHub.js';
+import { subscribeEvents } from './services/eventBus.js';
 
 async function start() {
   assertRequiredEnv(['MONGODB_URI', 'JWT_SECRET']);
@@ -27,6 +28,11 @@ async function start() {
       wsHub.broadcastToMatch(event.matchId, event);
     }
   });
+  const unsubscribeBus = subscribeEvents((event) => {
+    if (event.matchId) {
+      wsHub.broadcastToMatch(event.matchId, event);
+    }
+  });
 
   server.listen(env.port, () => {
     console.log(`Krikbuzz Live server listening on http://localhost:${env.port} (WS at /ws)`);
@@ -35,6 +41,7 @@ async function start() {
   const shutdown = async () => {
     console.log('Shutting down gracefully...');
     unsubscribeSim();
+    unsubscribeBus();
     stopAllSimulators();
     await wsHub.close();
     server.close(async () => {

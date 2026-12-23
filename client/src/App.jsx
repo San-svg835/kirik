@@ -17,6 +17,7 @@ import { AuthCard } from './components/AuthCard.jsx';
 import { LiveMatchCard } from './components/LiveMatchCard.jsx';
 import { PredictionsPanel } from './components/PredictionsPanel.jsx';
 import { LeaderboardCard } from './components/LeaderboardCard.jsx';
+import { ChatRoom } from './components/ChatRoom.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -41,6 +42,7 @@ export default function App() {
   const [simulating, setSimulating] = useState(false);
   const [predictions, setPredictions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
+  const [chatMessages, setChatMessages] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +86,12 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.type === 'chat') {
+            setChatMessages((prev) =>
+              prev.some((m) => m.id === msg.id) ? prev : [...prev, msg].slice(-100)
+            );
+            return;
+          }
           if (msg.type === 'leaderboard_update') {
             api.leaderboard(targetMatchId).then((res) => {
               if (active) setLeaderboard(res.leaderboard || []);
@@ -144,6 +152,13 @@ export default function App() {
       })
       .catch(() => {});
 
+    api
+      .chatHistory('demo')
+      .then((res) => {
+        if (active) setChatMessages(res.messages || []);
+      })
+      .catch(() => {});
+
     if (user) {
       api
         .myPredictions('demo')
@@ -158,6 +173,15 @@ export default function App() {
       active = false;
     };
   }, [user]);
+
+  async function handleSendChat(text) {
+    const res = await api.sendChat('demo', text);
+    if (res.message) {
+      setChatMessages((prev) =>
+        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message].slice(-100)
+      );
+    }
+  }
 
   async function handlePredict(payload) {
     const res = await api.predict('demo', payload);
@@ -322,7 +346,7 @@ export default function App() {
             </button>
             <div className="hidden sm:block">
               <p className="text-xs font-medium text-kb-muted">
-                Phase 4 · Predictions & Leaderboard ({wsStatus})
+                Phase 5 · Chat & Moderation ({wsStatus})
               </p>
               <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
             </div>
@@ -463,6 +487,7 @@ export default function App() {
                 />
                 <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
               </div>
+              <ChatRoom messages={chatMessages} user={user} onSend={handleSendChat} />
               {!user && activeNav === 'home' && <AuthCard onSuccess={() => setActiveNav('home')} />}
             </div>
           )}
