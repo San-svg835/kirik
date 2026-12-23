@@ -16,6 +16,7 @@ import { useAuth } from './context/AuthContext.jsx';
 import { AuthCard } from './components/AuthCard.jsx';
 import { LiveMatchCard } from './components/LiveMatchCard.jsx';
 import { api } from './services/api.js';
+import { createMatchSocket } from './services/wsClient.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home, ready: true },
@@ -34,6 +35,7 @@ export default function App() {
   const [demoMatch, setDemoMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
+  const [wsStatus, setWsStatus] = useState('connecting');
   const [simulating, setSimulating] = useState(false);
 
   useEffect(() => {
@@ -51,44 +53,71 @@ export default function App() {
     };
   }, []);
 
-  // Poll demo match + incremental balls (replaced by native WS replay in Phase 3)
+  // Load initial match snapshot then stream live via native WebSocket with replay
   useEffect(() => {
     let active = true;
-    let lastSeq = 0;
+    let socket = null;
 
-    async function fetchLiveState() {
+    async function initRealtime() {
+      let targetMatchId = 'demo';
       try {
         const listRes = await api.matches();
         const demo = listRes.matches?.find((m) => m.id === 'demo') || listRes.matches?.[0] || null;
         if (!active) return;
         setDemoMatch(demo);
         setMatchError('');
-        if (demo) {
-          const ballsRes = await api.matchBalls(demo.id, lastSeq);
-          if (!active) return;
-          const incoming = ballsRes.balls || [];
-          if (incoming.length > 0) {
-            lastSeq = incoming[incoming.length - 1].seq;
-            setBalls((prev) => {
-              const seen = new Set(prev.map((b) => b.seq));
-              const merged = [...prev];
-              for (const b of incoming) {
-                if (!seen.has(b.seq)) merged.push(b);
-              }
-              return merged.slice(-60);
-            });
-          }
-        }
+        if (demo) targetMatchId = demo.id;
       } catch (err) {
         if (active) setMatchError(err.message || 'Unable to load live match');
       }
+
+      if (!active) return;
+      socket = createMatchSocket({
+        matchId: targetMatchId,
+        initialSince: 0,
+        onStatusChange: (status) => {
+          if (active) setWsStatus(status);
+        },
+        onMessage: (msg) => {
+          if (!active) return;
+          if (msg.type === 'ball') {
+            setBalls((prev) =>
+              prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
+            );
+            setDemoMatch((prev) => {
+              if (!prev) return prev;
+              const nextScores = (prev.scores || []).map((s) =>
+                s.innings === msg.innings ? { ...s, ...msg.scoreboard } : s
+              );
+              const exists = nextScores.some((s) => s.innings === msg.innings);
+              if (!exists && msg.scoreboard) {
+                nextScores.push({
+                  innings: msg.innings,
+                  battingTeam: msg.innings === 1 ? prev.teamA?.shortName : prev.teamB?.shortName,
+                  bowlingTeam: msg.innings === 1 ? prev.teamB?.shortName : prev.teamA?.shortName,
+                  ...msg.scoreboard,
+                });
+              }
+              return {
+                ...prev,
+                cycleId: msg.cycleId ?? prev.cycleId,
+                currentSeq: msg.seq,
+                innings: msg.innings ?? prev.innings,
+                phase: msg.phase ?? prev.phase,
+                target: msg.target !== undefined ? msg.target : prev.target,
+                statusText: msg.statusText ?? prev.statusText,
+                scores: nextScores,
+              };
+            });
+          }
+        },
+      });
     }
 
-    fetchLiveState();
-    const timer = setInterval(fetchLiveState, 2500);
+    initRealtime();
     return () => {
       active = false;
-      clearInterval(timer);
+      socket?.close();
     };
   }, []);
 
@@ -247,7 +276,9 @@ export default function App() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="hidden sm:block">
-              <p className="text-xs font-medium text-kb-muted">Phase 2 · Live Simulator & Scoreboard</p>
+              <p className="text-xs font-medium text-kb-muted">
+                Phase 3 · Realtime WebSocket ({wsStatus})
+              </p>
               <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
             </div>
           </div>

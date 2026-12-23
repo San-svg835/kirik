@@ -2,7 +2,8 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { assertRequiredEnv, env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
-import { ensureDemoMatch, startSimulatorLoop, stopAllSimulators } from './services/simulator.js';
+import { ensureDemoMatch, onBallSimulated, startSimulatorLoop, stopAllSimulators } from './services/simulator.js';
+import { createWsHub } from './services/wsHub.js';
 
 async function start() {
   assertRequiredEnv(['MONGODB_URI', 'JWT_SECRET']);
@@ -19,14 +20,23 @@ async function start() {
 
   const app = createApp();
   const server = http.createServer(app);
+  const wsHub = createWsHub(server, { path: '/ws' });
+
+  const unsubscribeSim = onBallSimulated((event) => {
+    if (event.matchId) {
+      wsHub.broadcastToMatch(event.matchId, event);
+    }
+  });
 
   server.listen(env.port, () => {
-    console.log(`Krikbuzz Live server listening on http://localhost:${env.port}`);
+    console.log(`Krikbuzz Live server listening on http://localhost:${env.port} (WS at /ws)`);
   });
 
   const shutdown = async () => {
     console.log('Shutting down gracefully...');
+    unsubscribeSim();
     stopAllSimulators();
+    await wsHub.close();
     server.close(async () => {
       await disconnectDB();
       process.exit(0);
