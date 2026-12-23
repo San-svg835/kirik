@@ -21,6 +21,7 @@ import { ChatRoom } from './components/ChatRoom.jsx';
 import { AskMatchPanel } from './components/AskMatchPanel.jsx';
 import { InningsSummaryCard } from './components/InningsSummaryCard.jsx';
 import { PollsPanel } from './components/PollsPanel.jsx';
+import { ScorecardPanel } from './components/ScorecardPanel.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -49,6 +50,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState([]);
   const [summaries, setSummaries] = useState([]);
   const [polls, setPolls] = useState([]);
+  const [scorecard, setScorecard] = useState(null);
   const [onlineCount, setOnlineCount] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -225,6 +227,13 @@ export default function App() {
       .polls('demo')
       .then((res) => {
         if (active) setPolls(res.polls || []);
+      })
+      .catch(() => {});
+
+    api
+      .scorecard('demo')
+      .then((res) => {
+        if (active) setScorecard(res.scorecard || null);
       })
       .catch(() => {});
 
@@ -639,6 +648,7 @@ export default function App() {
                 />
               )}
               <InningsSummaryCard summaries={summaries} />
+              <ScorecardPanel scorecard={scorecard} />
               <div className="grid gap-6 lg:grid-cols-2">
                 <PredictionsPanel
                   match={demoMatch}

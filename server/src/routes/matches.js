@@ -7,6 +7,7 @@ import {
   startSimulatorLoop,
   stopSimulatorLoop,
 } from '../services/simulator.js';
+import { buildScorecardAndAnalytics } from '../services/scorecard.js';
 
 const router = Router();
 
@@ -76,6 +77,33 @@ router.get('/:id/balls', async (req, res, next) => {
         createdAt: b.createdAt,
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/scorecard — full batting/bowling scorecard and analytics
+router.get('/:id/scorecard', async (req, res, next) => {
+  try {
+    const matchId = String(req.params.id).toLowerCase();
+    const match = await Match.findOne({ matchId });
+    if (!match) {
+      return res.status(404).json({ error: `Match '${matchId}' not found` });
+    }
+    const requestedCycle =
+      req.query.cycleId !== undefined ? Number(req.query.cycleId) : match.cycleId;
+    const balls = await Ball.find({
+      matchId,
+      cycleId: Number.isFinite(requestedCycle) ? requestedCycle : match.cycleId,
+    })
+      .sort({ seq: 1 })
+      .lean();
+
+    const scorecard = buildScorecardAndAnalytics(
+      match.toPublicJSON ? match.toPublicJSON() : match,
+      balls
+    );
+    return res.json({ scorecard });
   } catch (err) {
     next(err);
   }

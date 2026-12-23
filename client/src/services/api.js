@@ -68,6 +68,8 @@ export const api = {
   match: (id) => apiRequest(`/api/matches/${encodeURIComponent(id)}`),
   matchBalls: (id, since = 0) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/balls?since=${encodeURIComponent(since)}`),
+  scorecard: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/scorecard`),
   simulate: (id, action = 'step') =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/simulate`, {
       method: 'POST',
