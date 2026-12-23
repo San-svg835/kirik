@@ -18,6 +18,7 @@ import { LiveMatchCard } from './components/LiveMatchCard.jsx';
 import { PredictionsPanel } from './components/PredictionsPanel.jsx';
 import { LeaderboardCard } from './components/LeaderboardCard.jsx';
 import { ChatRoom } from './components/ChatRoom.jsx';
+import { AskMatchPanel } from './components/AskMatchPanel.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -25,7 +26,7 @@ const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home, ready: true },
   { id: 'live', label: 'Live Matches', icon: Radio, badge: 'LIVE', ready: true },
   { id: 'predict', label: 'Predictions', icon: Sparkles, ready: true },
-  { id: 'ask', label: 'Ask the Match', icon: MessageSquare, ready: false },
+  { id: 'ask', label: 'Ask the Match', icon: MessageSquare, ready: true },
   { id: 'leaderboard', label: 'Leaderboard', icon: Award, ready: true },
   { id: 'profile', label: 'My Profile', icon: UserIcon, ready: true },
 ];
@@ -86,6 +87,12 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.type === 'commentary' && typeof msg.seq === 'number') {
+            setBalls((prev) =>
+              prev.map((b) => (b.seq === msg.seq ? { ...b, commentary: msg.commentary } : b))
+            );
+            return;
+          }
           if (msg.type === 'chat') {
             setChatMessages((prev) =>
               prev.some((m) => m.id === msg.id) ? prev : [...prev, msg].slice(-100)
@@ -173,6 +180,10 @@ export default function App() {
       active = false;
     };
   }, [user]);
+
+  async function handleAskMatch(question, matchId = 'demo') {
+    return api.askMatch(matchId, question);
+  }
 
   async function handleSendChat(text) {
     const res = await api.sendChat('demo', text);
@@ -346,7 +357,7 @@ export default function App() {
             </button>
             <div className="hidden sm:block">
               <p className="text-xs font-medium text-kb-muted">
-                Phase 5 · Chat & Moderation ({wsStatus})
+                Phase 6 · Commentary & Ask the Match ({wsStatus})
               </p>
               <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
             </div>
@@ -459,6 +470,8 @@ export default function App() {
               />
               <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
             </div>
+          ) : activeNav === 'ask' ? (
+            <AskMatchPanel matchId={demoMatch?.id || 'demo'} onAsk={handleAskMatch} />
           ) : activeNav === 'leaderboard' ? (
             <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
           ) : (
@@ -487,7 +500,10 @@ export default function App() {
                 />
                 <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
               </div>
-              <ChatRoom messages={chatMessages} user={user} onSend={handleSendChat} />
+              <div className="grid gap-6 lg:grid-cols-2">
+                <ChatRoom messages={chatMessages} user={user} onSend={handleSendChat} />
+                <AskMatchPanel matchId={demoMatch?.id || 'demo'} onAsk={handleAskMatch} />
+              </div>
               {!user && activeNav === 'home' && <AuthCard onSuccess={() => setActiveNav('home')} />}
             </div>
           )}

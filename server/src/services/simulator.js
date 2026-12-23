@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Match } from '../models/Match.js';
 import { Ball } from '../models/Ball.js';
 import {
@@ -10,6 +11,7 @@ import {
   shouldEndInnings,
 } from './scoring.js';
 import { scoreCompletedOver } from './predictionEngine.js';
+import { generateBallCommentary } from './commentary.js';
 
 const DEFAULT_INTERVAL_MS = 2500;
 const timers = new Map();
@@ -265,6 +267,46 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
 
   emitEvent(payload);
 
+  // Generate one-line commentary strictly from this ball's data AFTER ball is broadcast
+  let commentaryText = '';
+  let commentarySource = 'template';
+  try {
+    const commentaryResult = await generateBallCommentary(payload, {
+      aiFn: options.commentaryAiFn,
+    });
+    commentaryText = commentaryResult.commentary;
+    commentarySource = commentaryResult.source;
+
+    if (
+      mongoose.connection.readyState === 1 ||
+      Ball.updateOne !== mongoose.Model.updateOne
+    ) {
+      await Ball.updateOne(
+        { matchId: match.matchId, seq: ball.seq },
+        { $set: { commentary: commentaryText } }
+      );
+    } else if (typeof ball.save === 'function') {
+      ball.commentary = commentaryText;
+      await ball.save();
+    } else {
+      ball.commentary = commentaryText;
+    }
+
+    emitEvent({
+      type: 'commentary',
+      matchId: match.matchId,
+      cycleId: ball.cycleId,
+      seq: ball.seq,
+      innings: ball.innings,
+      over: ball.over,
+      ballInOver: ball.ballInOver,
+      commentary: commentaryText,
+      source: commentarySource,
+    });
+  } catch (err) {
+    console.error('[commentary generation error]', err.message);
+  }
+
   // Score predictions automatically when an over completes or an innings ends mid-over
   if (overCompleted || endCheck.ended) {
     try {
@@ -290,7 +332,14 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     }
   }
 
-  return { ball: payload, match: match.toPublicJSON(), overCompleted, inningsEnded: endCheck.ended };
+  return {
+    ball: { ...payload, commentary: commentaryText },
+    commentary: commentaryText,
+    commentarySource,
+    match: match.toPublicJSON(),
+    overCompleted,
+    inningsEnded: endCheck.ended,
+  };
 }
 
 export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS) {

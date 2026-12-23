@@ -89,4 +89,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
+  askMatch: (id, question) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/ask`, {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    }),
 };

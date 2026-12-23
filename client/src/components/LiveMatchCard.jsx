@@ -185,6 +185,11 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
                         {!ball.isLegal ? ' (illegal)' : ''}
                         {ball.isWicket && ball.wicket ? ` · OUT (${ball.wicket.kind})` : ''}
                       </p>
+                      {ball.commentary && (
+                        <p className="mt-1 text-xs leading-snug text-violet-200/90">
+                          {ball.commentary}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <span className="shrink-0 font-mono text-xs font-semibold text-violet-300">

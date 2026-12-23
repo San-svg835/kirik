@@ -161,7 +161,13 @@ export function createWsHub(server, options = {}) {
       // Drain any live events buffered during replay, preserving seq order & deduping
       const buffered = client.buffer.splice(0);
       buffered.sort((a, b) => {
-        if (a.type === 'ball' && b.type === 'ball') return a.seq - b.seq;
+        const aHasSeq = typeof a.seq === 'number';
+        const bHasSeq = typeof b.seq === 'number';
+        if (aHasSeq && bHasSeq) {
+          if (a.seq !== b.seq) return a.seq - b.seq;
+          if (a.type === 'ball' && b.type === 'commentary') return -1;
+          if (a.type === 'commentary' && b.type === 'ball') return 1;
+        }
         return 0;
       });
       for (const event of buffered) {

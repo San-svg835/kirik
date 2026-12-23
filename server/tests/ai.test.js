@@ -1,0 +1,292 @@
+import test, { after, before, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'test-jwt-secret-ai';
+delete process.env.GEMINI_API_KEY;
+
+const { createApp } = await import('../src/app.js');
+const { Match } = await import('../src/models/Match.js');
+const { Ball } = await import('../src/models/Ball.js');
+const { advanceMatchOnce, ensureDemoMatch, onBallSimulated } = await import(
+  '../src/services/simulator.js'
+);
+const {
+  buildTemplateCommentary,
+  extractBallDataForCommentary,
+  generateBallCommentary,
+  resetCommentaryRateLimit,
+} = await import('../src/services/commentary.js');
+const {
+  answerMatchQuestion,
+  computeMatchFacts,
+  verifyNoInventedNumbers,
+} = await import('../src/services/askMatch.js');
+
+let app;
+const memoryMatches = new Map();
+const memoryBalls = [];
+const orig = {};
+
+function wrapMatch(data) {
+  return {
+    ...data,
+    scores: data.scores ? data.scores.map((s) => ({ ...s, extras: { ...s.extras } })) : [],
+    markModified() {},
+    async save() {
+      memoryMatches.set(this.matchId, this);
+      return this;
+    },
+    toPublicJSON() {
+      return {
+        id: this.matchId,
+        matchId: this.matchId,
+        title: this.title,
+        teamA: this.teamA,
+        teamB: this.teamB,
+        format: this.format,
+        oversLimit: this.oversLimit,
+        status: this.status,
+        cycleId: this.cycleId,
+        currentSeq: this.currentSeq,
+        innings: this.innings,
+        phase: this.phase,
+        target: this.target,
+        statusText: this.statusText,
+        scores: this.scores,
+      };
+    },
+  };
+}
+
+before(() => {
+  orig.matchFindOne = Match.findOne;
+  orig.matchCreate = Match.create;
+  orig.ballFind = Ball.find;
+  orig.ballFindOne = Ball.findOne;
+  orig.ballCreate = Ball.create;
+  orig.ballUpdateOne = Ball.updateOne;
+
+  Match.findOne = async (q) => memoryMatches.get(String(q.matchId).toLowerCase()) || null;
+  Match.create = async (data) => {
+    const m = wrapMatch(data);
+    memoryMatches.set(m.matchId, m);
+    return m;
+  };
+
+  Ball.find = (q) => {
+    const filtered = memoryBalls.filter((b) => {
+      if (q.matchId && b.matchId !== q.matchId) return false;
+      if (q.cycleId !== undefined && b.cycleId !== q.cycleId) return false;
+      if (q.seq?.$gt !== undefined && b.seq <= q.seq.$gt) return false;
+      return true;
+    });
+    return {
+      sort() {
+        return {
+          lean: async () => [...filtered].sort((a, b) => a.seq - b.seq),
+        };
+      },
+    };
+  };
+  Ball.findOne = (q) => ({
+    sort() {
+      return {
+        lean: async () => {
+          const list = memoryBalls
+            .filter((b) => b.matchId === q.matchId)
+            .sort((a, b) => b.seq - a.seq);
+          return list[0] || null;
+        },
+      };
+    },
+  });
+  Ball.create = async (data) => {
+    const b = { ...data, createdAt: new Date() };
+    memoryBalls.push(b);
+    return b;
+  };
+  Ball.updateOne = async (filter, update) => {
+    const b = memoryBalls.find((x) => x.matchId === filter.matchId && x.seq === filter.seq);
+    if (b && update?.$set) Object.assign(b, update.$set);
+    return { modifiedCount: b ? 1 : 0 };
+  };
+
+  app = createApp();
+});
+
+beforeEach(async () => {
+  memoryMatches.clear();
+  memoryBalls.length = 0;
+  resetCommentaryRateLimit();
+  await ensureDemoMatch();
+});
+
+after(() => {
+  Match.findOne = orig.matchFindOne;
+  Match.create = orig.matchCreate;
+  Ball.find = orig.ballFind;
+  Ball.findOne = orig.ballFindOne;
+  Ball.create = orig.ballCreate;
+  Ball.updateOne = orig.ballUpdateOne;
+});
+
+test('extractBallDataForCommentary excludes match scoreboard and includes only single-ball data', () => {
+  const ballOnly = extractBallDataForCommentary({
+    seq: 4,
+    innings: 1,
+    over: 0,
+    ballInOver: 4,
+    isLegal: true,
+    batter: 'Rohit Sharma',
+    bowler: 'Mitchell Starc',
+    runs: 6,
+    runsOffBat: 6,
+    extras: { type: 'none', runs: 0 },
+    isWicket: false,
+    wicket: null,
+    scoreboard: { runs: 100, wickets: 2, overs: '10.0', runRate: 10 },
+  });
+
+  assert.equal(ballOnly.scoreboard, undefined);
+  assert.equal(ballOnly.batter, 'Rohit Sharma');
+  assert.equal(ballOnly.runsOffBat, 6);
+});
+
+test('generateBallCommentary uses AI one-liner when available and falls back to template on error', async () => {
+  const ball = {
+    seq: 1,
+    innings: 1,
+    over: 0,
+    ballInOver: 1,
+    isLegal: true,
+    batter: 'Rohit Sharma',
+    bowler: 'Mitchell Starc',
+    runs: 4,
+    runsOffBat: 4,
+    extras: { type: 'none', runs: 0 },
+    isWicket: false,
+    wicket: null,
+  };
+
+  const aiResult = await generateBallCommentary(ball, {
+    aiFn: async () => '0.1 Rohit Sharma crunches Starc through cover for FOUR!\nExtra line ignored',
+  });
+  assert.equal(aiResult.source, 'ai');
+  assert.ok(!aiResult.commentary.includes('\n'));
+
+  const fallback = await generateBallCommentary(ball, {
+    aiFn: async () => {
+      throw new Error('429 rate limited');
+    },
+  });
+  assert.equal(fallback.source, 'template');
+  assert.equal(fallback.commentary, buildTemplateCommentary(ball));
+});
+
+test('simulator emits type: "ball" first, then a separate type: "commentary" linked by seq', async () => {
+  const events = [];
+  const unsub = onBallSimulated((evt) => events.push(evt));
+
+  try {
+    const res = await advanceMatchOnce('demo', {
+      outcome: { runsOffBat: 6, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+      commentaryAiFn: async () => '0.1 Boom! Massive six down the ground!',
+    });
+
+    assert.equal(events.length, 2);
+    assert.equal(events[0].type, 'ball');
+    assert.equal(events[1].type, 'commentary');
+    assert.equal(events[0].seq, events[1].seq);
+    assert.equal(events[1].commentary, '0.1 Boom! Massive six down the ground!');
+    assert.equal(res.ball.commentary, '0.1 Boom! Massive six down the ground!');
+    assert.equal(memoryBalls[0].commentary, '0.1 Boom! Massive six down the ground!');
+  } finally {
+    unsub();
+  }
+});
+
+test('POST /api/matches/demo/ask computes facts from stored balls and refuses unanswerable questions', async () => {
+  await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 4, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+  await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 6, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+  await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 0, extras: { type: 'wide', runs: 1 }, isWicket: false, wicketKind: null },
+  });
+
+  const scoreRes = await request(app)
+    .post('/api/matches/demo/ask')
+    .send({ question: 'What is the current score and run rate?' });
+  assert.equal(scoreRes.status, 200);
+  assert.ok(scoreRes.body.answer.includes('11/0'));
+  assert.ok(scoreRes.body.answer.includes('0.2'));
+
+  const boundaryRes = await request(app)
+    .post('/api/matches/demo/ask')
+    .send({ question: 'How many fours and sixes have been hit?' });
+  assert.equal(boundaryRes.status, 200);
+  assert.ok(boundaryRes.body.answer.includes('1 four'));
+  assert.ok(boundaryRes.body.answer.includes('1 six'));
+
+  const extrasRes = await request(app)
+    .post('/api/matches/demo/ask')
+    .send({ question: 'How many extras?' });
+  assert.equal(extrasRes.status, 200);
+  assert.ok(extrasRes.body.answer.includes('1 extra'));
+
+  // Unanswerable questions must be refused
+  for (const unanswerable of [
+    'What is the weather forecast at the stadium?',
+    'Who is the third umpire?',
+    'How fast was the last delivery in kmph?',
+    'How many runs did MS Dhoni score?',
+    'What is the capital of France?',
+  ]) {
+    const refused = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: unanswerable });
+    assert.equal(refused.status, 200);
+    assert.match(refused.body.answer, /cannot answer/i);
+  }
+});
+
+test('answerMatchQuestion rejects AI output that invents numbers and falls back to exact facts', async () => {
+  await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 4, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+
+  // Check guard directly
+  const guardCheck = verifyNoInventedNumbers(
+    'India scored 99 runs in 12 overs.',
+    { inn1: { runs: 4, overs: '0.1' } },
+    'India: 4/0 in 0.1 overs.',
+    'What is the score?'
+  );
+  assert.equal(guardCheck.valid, false);
+  assert.equal(guardCheck.inventedToken, '99');
+
+  // End-to-end with hallucinating AI -> must fall back to verified factual draft (no 99!)
+  const result = await answerMatchQuestion('demo', 'What is the current score?', {
+    aiFn: async () => 'India are flying at 99/3 after 12 overs!',
+  });
+  assert.equal(result.source, 'facts');
+  assert.ok(!result.answer.includes('99'));
+  assert.ok(result.answer.includes('4/0'));
+
+  // When AI faithfully uses ONLY verified facts, source is 'ai'
+  const faithful = await answerMatchQuestion('demo', 'What is the current score?', {
+    aiFn: async () => 'India are currently 4/0 after 0.1 overs.',
+  });
+  assert.equal(faithful.source, 'ai');
+  assert.ok(faithful.answer.includes('4/0'));
+
+  // Verify computeMatchFacts calculates batter runs accurately
+  const match = memoryMatches.get('demo');
+  const facts = computeMatchFacts(match, memoryBalls);
+  assert.equal(facts.topBatter.name, 'Rohit Sharma');
+  assert.equal(facts.topBatter.runs, 4);
+});
