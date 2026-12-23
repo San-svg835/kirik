@@ -41,7 +41,9 @@ function collectMessages(ws, expectedCount, timeoutMs = 3000) {
     }, timeoutMs);
 
     ws.on('message', (data) => {
-      received.push({ msg: JSON.parse(data.toString()), at: Date.now() });
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'presence') return;
+      received.push({ msg, at: Date.now() });
       if (received.length >= expectedCount) {
         clearTimeout(timer);
         resolve(received);

@@ -55,12 +55,23 @@ export function createWsHub(server, options = {}) {
     return room;
   }
 
+  function broadcastPresence(matchId) {
+    const normalizedId = String(matchId).toLowerCase();
+    broadcastToMatch(normalizedId, {
+      type: 'presence',
+      matchId: normalizedId,
+      onlineCount: getOnlineCount(normalizedId),
+    });
+  }
+
   function removeClient(client) {
     const room = rooms.get(client.matchId);
     if (!room) return;
     room.delete(client);
     if (room.size === 0) {
       rooms.delete(client.matchId);
+    } else {
+      broadcastPresence(client.matchId);
     }
   }
 
@@ -129,6 +140,7 @@ export function createWsHub(server, options = {}) {
     };
 
     getRoom(matchId).add(client);
+    broadcastPresence(matchId);
 
     ws.on('pong', () => {
       client.isAlive = true;

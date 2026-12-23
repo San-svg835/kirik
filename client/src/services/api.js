@@ -84,10 +84,32 @@ export const api = {
     apiRequest(`/api/matches/${encodeURIComponent(id)}/leaderboard`),
   chatHistory: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/chat`),
-  sendChat: (id, text) =>
+  sendChat: (id, text, extras = {}) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/chat`, {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...extras }),
+    }),
+  reactChat: (id, msgId, emoji) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/chat/${encodeURIComponent(msgId)}/react`, {
+      method: 'POST',
+      body: JSON.stringify({ emoji }),
+    }),
+  pinChat: (id, msgId, isPinned) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/chat/${encodeURIComponent(msgId)}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isPinned }),
+    }),
+  polls: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/polls`),
+  createPoll: (id, payload) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/polls`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  votePoll: (id, pollId, optionId) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/polls/${encodeURIComponent(pollId)}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ optionId }),
     }),
   askMatch: (id, question) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/ask`, {

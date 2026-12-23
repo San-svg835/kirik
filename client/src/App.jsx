@@ -20,6 +20,7 @@ import { LeaderboardCard } from './components/LeaderboardCard.jsx';
 import { ChatRoom } from './components/ChatRoom.jsx';
 import { AskMatchPanel } from './components/AskMatchPanel.jsx';
 import { InningsSummaryCard } from './components/InningsSummaryCard.jsx';
+import { PollsPanel } from './components/PollsPanel.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -47,6 +48,8 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
   const [summaries, setSummaries] = useState([]);
+  const [polls, setPolls] = useState([]);
+  const [onlineCount, setOnlineCount] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
 
   // Allow keyboard Escape to close the mobile navigation drawer
@@ -104,6 +107,28 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.type === 'presence' && typeof msg.onlineCount === 'number') {
+            setOnlineCount(msg.onlineCount);
+            return;
+          }
+          if (msg.type === 'poll_update') {
+            setPolls((prev) => {
+              const exists = prev.some((p) => p.id === msg.id);
+              if (exists) {
+                return prev.map((p) =>
+                  p.id === msg.id
+                    ? { ...msg, userVoteOptionId: msg.userVoteOptionId ?? p.userVoteOptionId }
+                    : p
+                );
+              }
+              return [msg, ...prev];
+            });
+            return;
+          }
+          if (msg.type === 'chat_update') {
+            setChatMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+            return;
+          }
           if (msg.type === 'innings_summary') {
             setSummaries((prev) =>
               prev.some((s) => s.id === msg.id) ? prev : [msg, ...prev].slice(0, 10)
@@ -196,6 +221,13 @@ export default function App() {
       })
       .catch(() => {});
 
+    api
+      .polls('demo')
+      .then((res) => {
+        if (active) setPolls(res.polls || []);
+      })
+      .catch(() => {});
+
     if (user) {
       api
         .myPredictions('demo')
@@ -215,12 +247,40 @@ export default function App() {
     return api.askMatch(matchId, question);
   }
 
-  async function handleSendChat(text) {
-    const res = await api.sendChat('demo', text);
+  async function handleSendChat(text, extras = {}) {
+    const res = await api.sendChat('demo', text, extras);
     if (res.message) {
       setChatMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message].slice(-100)
       );
+    }
+  }
+
+  async function handleReactChat(msgId, emoji) {
+    const res = await api.reactChat('demo', msgId, emoji);
+    if (res.message) {
+      setChatMessages((prev) => prev.map((m) => (m.id === res.message.id ? res.message : m)));
+    }
+  }
+
+  async function handlePinChat(msgId, isPinned) {
+    const res = await api.pinChat('demo', msgId, isPinned);
+    if (res.message) {
+      setChatMessages((prev) => prev.map((m) => (m.id === res.message.id ? res.message : m)));
+    }
+  }
+
+  async function handleCreatePoll(payload) {
+    const res = await api.createPoll('demo', payload);
+    if (res.poll) {
+      setPolls((prev) => (prev.some((p) => p.id === res.poll.id) ? prev : [res.poll, ...prev]));
+    }
+  }
+
+  async function handleVotePoll(pollId, optionId) {
+    const res = await api.votePoll('demo', pollId, optionId);
+    if (res.poll) {
+      setPolls((prev) => prev.map((p) => (p.id === res.poll.id ? res.poll : p)));
     }
   }
 
@@ -589,8 +649,23 @@ export default function App() {
                 <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
               </div>
               <div className="grid gap-6 lg:grid-cols-2">
-                <ChatRoom messages={chatMessages} user={user} onSend={handleSendChat} />
-                <AskMatchPanel matchId={demoMatch?.id || 'demo'} onAsk={handleAskMatch} />
+                <ChatRoom
+                  messages={chatMessages}
+                  user={user}
+                  onlineCount={onlineCount}
+                  onSend={handleSendChat}
+                  onReact={handleReactChat}
+                  onPin={handlePinChat}
+                />
+                <div className="space-y-6">
+                  <PollsPanel
+                    polls={polls}
+                    user={user}
+                    onVote={handleVotePoll}
+                    onCreate={handleCreatePoll}
+                  />
+                  <AskMatchPanel matchId={demoMatch?.id || 'demo'} onAsk={handleAskMatch} />
+                </div>
               </div>
               {!user && activeNav === 'home' && <AuthCard onSuccess={() => setActiveNav('home')} />}
             </div>

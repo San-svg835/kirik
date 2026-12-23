@@ -1,0 +1,168 @@
+import { useEffect, useState } from 'react';
+import { BarChart3, Clock, Lock } from 'lucide-react';
+
+function formatCountdown(closesAt, nowMs) {
+  const diff = Math.max(0, new Date(closesAt).getTime() - nowMs);
+  if (diff <= 0) return 'Closed';
+  const secs = Math.floor(diff / 1000);
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, '0')} left`;
+}
+
+export function PollsPanel({ polls = [], user, onVote, onCreate }) {
+  const [nowMs, setNowMs] = useState(Date.now());
+  const [question, setQuestion] = useState('');
+  const [optText, setOptText] = useState('India, Australia');
+  const [duration, setDuration] = useState(120);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  async function handleCreate(e) {
+    e.preventDefault();
+    setError('');
+    const options = optText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      await onCreate?.({ question: question.trim(), options, durationSeconds: Number(duration) || 120 });
+      setQuestion('');
+    } catch (err) {
+      setError(err.message || 'Could not create poll');
+    }
+  }
+
+  async function handleVote(pollId, optionId) {
+    setError('');
+    try {
+      await onVote?.(pollId, optionId);
+    } catch (err) {
+      setError(err.message || 'Could not submit vote');
+    }
+  }
+
+  return (
+    <section className="kb-card p-5 sm:p-6" aria-label="Live fan polls">
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <BarChart3 className="h-5 w-5 text-violet-400" aria-hidden="true" />
+          <h3 className="text-base font-bold text-white">Live Polls</h3>
+        </div>
+        <span className="text-[11px] text-kb-muted">For fun · No leaderboard points</span>
+      </div>
+
+      {error && (
+        <p role="alert" className="mb-3 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {error}
+        </p>
+      )}
+
+      {user?.role === 'admin' && onCreate && (
+        <form onSubmit={handleCreate} className="mb-4 space-y-2 rounded-xl border border-kb-border/60 bg-kb-bg/50 p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+            Admin: New Poll
+          </p>
+          <input
+            type="text"
+            required
+            placeholder="Poll question..."
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            className="kb-input py-1.5 text-xs"
+          />
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              required
+              placeholder="Options (comma separated)"
+              value={optText}
+              onChange={(e) => setOptText(e.target.value)}
+              className="kb-input flex-1 py-1.5 text-xs"
+            />
+            <input
+              type="number"
+              min={15}
+              max={3600}
+              value={duration}
+              onChange={(e) => setDuration(e.target.value)}
+              aria-label="Duration in seconds"
+              className="kb-input w-24 py-1.5 text-xs"
+            />
+            <button type="submit" className="kb-btn-primary px-3 py-1.5 text-xs">
+              Create
+            </button>
+          </div>
+        </form>
+      )}
+
+      {polls.length === 0 ? (
+        <p className="rounded-xl border border-kb-border/50 bg-kb-bg/40 p-4 text-center text-xs text-kb-muted">
+          No active polls right now.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {polls.map((poll) => {
+            const isClosed = poll.closed || new Date(poll.closesAt).getTime() <= nowMs;
+            const total = poll.totalVotes || 0;
+            return (
+              <div
+                key={poll.id}
+                className="rounded-xl border border-kb-border/60 bg-kb-bg/60 p-4"
+              >
+                <div className="mb-2.5 flex items-start justify-between gap-2">
+                  <p className="text-sm font-semibold text-white">{poll.question}</p>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      isClosed
+                        ? 'bg-kb-surface text-kb-muted'
+                        : 'bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    {isClosed ? <Lock className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                    {formatCountdown(poll.closesAt, nowMs)}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {(poll.options || []).map((opt) => {
+                    const pct = total > 0 ? Math.round(((opt.votes || 0) / total) * 100) : 0;
+                    const chosen = poll.userVoteOptionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={!user || isClosed || Boolean(poll.userVoteOptionId)}
+                        onClick={() => handleVote(poll.id, opt.id)}
+                        className={`relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs transition ${
+                          chosen
+                            ? 'border-violet-400 text-white'
+                            : 'border-kb-border/70 text-kb-text hover:border-violet-500/60'
+                        } disabled:cursor-default`}
+                      >
+                        <div
+                          className="absolute inset-y-0 left-0 bg-violet-600/25 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                        <div className="relative flex items-center justify-between gap-2">
+                          <span className="font-medium">{opt.label}</span>
+                          <span className="text-[11px] text-kb-muted">
+                            {opt.votes || 0} ({pct}%)
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-[11px] text-kb-muted">{total} total vote{total === 1 ? '' : 's'}</p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

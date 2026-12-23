@@ -56,7 +56,9 @@ async function runSelfContained() {
     const done = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`Client ${i} timed out`)), 5000);
       ws.on('message', (raw) => {
-        received.push({ msg: JSON.parse(raw.toString()), at: Date.now() });
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === 'presence') return;
+        received.push({ msg, at: Date.now() });
         if (received.length >= expected.length) {
           clearTimeout(timer);
           resolve(received);
