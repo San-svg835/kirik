@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, Send, Sparkles } from 'lucide-react';
+import { Bot, Mic, Send, Sparkles } from 'lucide-react';
 
 const QUICK_QUESTIONS = [
   'What is the current score and run rate?',
@@ -11,8 +11,36 @@ const QUICK_QUESTIONS = [
 export function AskMatchPanel({ matchId = 'demo', onAsk }) {
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
+  const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
   const [qaHistory, setQaHistory] = useState([]);
+
+  const SpeechRecognition =
+    typeof window !== 'undefined'
+      ? window.SpeechRecognition || window.webkitSpeechRecognition
+      : null;
+
+  function handleVoiceInput() {
+    if (!SpeechRecognition || listening) return;
+    setError('');
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'en-IN';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    setListening(true);
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setQuestion(transcript);
+        submitQuestion(transcript);
+      }
+    };
+    recognition.onerror = () => {
+      setError('Voice input failed or microphone permission was denied.');
+    };
+    recognition.onend = () => setListening(false);
+    recognition.start();
+  }
 
   async function submitQuestion(text) {
     const cleaned = text.trim();
@@ -84,6 +112,17 @@ export function AskMatchPanel({ matchId = 'demo', onAsk }) {
             placeholder="Ask e.g. Who is top scorer or how many extras?"
             className="kb-input flex-1"
           />
+          {SpeechRecognition && (
+            <button
+              type="button"
+              disabled={asking}
+              onClick={handleVoiceInput}
+              aria-label={listening ? 'Listening for voice question' : 'Ask with voice'}
+              className={`kb-btn-secondary shrink-0 px-3 ${listening ? 'border-red-400 text-red-300' : ''}`}
+            >
+              <Mic className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
           <button
             type="submit"
             disabled={asking || !question.trim()}

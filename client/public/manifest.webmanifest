@@ -1,0 +1,9 @@
+{
+  "name": "Krikbuzz Live",
+  "short_name": "Krikbuzz",
+  "description": "Mobile-first live cricket scores, fan predictions, chat and AI insights.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0d1f",
+  "theme_color": "#6c5ce7"
+}

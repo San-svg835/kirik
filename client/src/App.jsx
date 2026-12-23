@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   Award,
+  Bell,
   Home,
   LogOut,
   Menu,
@@ -55,6 +56,7 @@ export default function App() {
   const [scorecard, setScorecard] = useState(null);
   const [insights, setInsights] = useState(null);
   const [onlineCount, setOnlineCount] = useState(0);
+  const [wicketAlerts, setWicketAlerts] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
   // Allow keyboard Escape to close the mobile navigation drawer
@@ -162,6 +164,21 @@ export default function App() {
             return;
           }
           if (msg.type === 'ball') {
+            if (
+              msg.isWicket &&
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted' &&
+              wicketAlerts
+            ) {
+              try {
+                new Notification('WICKET! — Krikbuzz Live', {
+                  body: `${msg.bowler} dismisses ${msg.batter} (${msg.wicket?.kind || 'out'}) · ${msg.scoreboard?.runs}/${msg.scoreboard?.wickets}`,
+                });
+              } catch {
+                // ignore notification errors
+              }
+            }
             setBalls((prev) =>
               prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
             );
@@ -261,6 +278,18 @@ export default function App() {
       active = false;
     };
   }, [user]);
+
+  async function toggleWicketAlerts() {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (wicketAlerts) {
+      setWicketAlerts(false);
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      setWicketAlerts(true);
+    }
+  }
 
   async function handleAskMatch(question, matchId = 'demo') {
     return api.askMatch(matchId, question);
@@ -503,6 +532,19 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleWicketAlerts}
+              aria-label={wicketAlerts ? 'Disable wicket notifications' : 'Enable wicket notifications'}
+              title={wicketAlerts ? 'Wicket alerts ON' : 'Enable wicket alerts'}
+              className={`rounded-xl border p-2 transition ${
+                wicketAlerts
+                  ? 'border-violet-400 bg-violet-600/25 text-violet-200'
+                  : 'border-kb-border bg-kb-surface text-kb-muted hover:text-white'
+              }`}
+            >
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            </button>
             {user ? (
               <>
                 <div className="flex items-center gap-2.5 rounded-full border border-kb-border bg-kb-surface py-1 pl-1 pr-3">

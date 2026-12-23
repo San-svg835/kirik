@@ -100,4 +100,10 @@ MONGODB_TEST_URI="mongodb+srv://..." npm test --prefix server
 - [x] **Phase 5**: Chat room, 5/10s rate limit (`429`) & moderation (`422`)
 - [x] **Phase 6**: Per-ball commentary (`seq`-linked) & fact-grounded Ask the Match
 - [x] **Phase 7**: Accessibility/UI polish, contract tests, README, API docs & deploy guide
-- [ ] **Phases 8–13**: Redis scaling, innings summary, polls/chat extras, scorecards, discovery, remaining AI/DLS, PWA bonus
+- [x] **Phase 8**: Redis pub/sub scaling & 3-highlight innings summaries
+- [x] **Phase 9**: Live polls & chat extras (replies, reactions, presence, pinned announcements)
+- [x] **Phase 10**: Scorecards & analytics (batting/bowling, partnerships, FoW, charts, location guards)
+- [x] **Phase 11**: Discovery filters, calendar, tournament centre, teams, players & H2H sample data
+- [x] **Phase 12**: Match preview/review, labelled heuristic estimates & DLS verified-table guard
+- [x] **Phase 13 (bonus)**: Wicket push notifications, installable PWA with offline scorecard, voice Ask the Match
+- [ ] **Final Deployment**: Pending UI updates
