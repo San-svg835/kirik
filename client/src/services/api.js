@@ -129,4 +129,6 @@ export const api = {
     }),
   summaries: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/summaries`),
+  insights: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/insights`),
 };

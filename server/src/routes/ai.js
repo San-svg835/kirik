@@ -1,6 +1,14 @@
 import { Router } from 'express';
+import { Match } from '../models/Match.js';
+import { Ball } from '../models/Ball.js';
 import { answerMatchQuestion } from '../services/askMatch.js';
 import { InningsSummary } from '../models/InningsSummary.js';
+import {
+  buildMatchEstimates,
+  buildMatchPreview,
+  buildMatchReview,
+  getDlsStatus,
+} from '../services/matchInsights.js';
 
 const router = Router();
 
@@ -58,6 +66,38 @@ router.get('/:id/summaries', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// GET /api/matches/:id/insights — preview, review, and labelled heuristic estimates
+router.get('/:id/insights', async (req, res, next) => {
+  try {
+    const matchId = String(req.params.id).toLowerCase();
+    const match = await Match.findOne({ matchId });
+    if (!match) {
+      return res.status(404).json({ error: `Match '${matchId}' not found` });
+    }
+    const balls = await Ball.find({ matchId, cycleId: match.cycleId })
+      .sort({ seq: 1 })
+      .lean();
+    const plain = match.toPublicJSON ? match.toPublicJSON() : match;
+    return res.json({
+      preview: buildMatchPreview(plain),
+      review: buildMatchReview(plain),
+      estimates: buildMatchEstimates(plain, balls),
+      dls: getDlsStatus(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/dls — never invents a formula without verified resource tables
+router.post('/:id/dls', (_req, res) => {
+  const status = getDlsStatus();
+  return res.status(501).json({
+    error: status.reason,
+    available: false,
+  });
 });
 
 export default router;
