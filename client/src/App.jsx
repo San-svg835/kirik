@@ -37,6 +37,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [health, setHealth] = useState({ state: 'loading', status: '' });
   const [demoMatch, setDemoMatch] = useState(null);
+  const [matchLoading, setMatchLoading] = useState(true);
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
   const [wsStatus, setWsStatus] = useState('connecting');
@@ -44,6 +45,17 @@ export default function App() {
   const [predictions, setPredictions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
+  const [retryCount, setRetryCount] = useState(0);
+
+  // Allow keyboard Escape to close the mobile navigation drawer
+  useEffect(() => {
+    if (!drawerOpen) return;
+    function onKeyDown(e) {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
 
   useEffect(() => {
     let active = true;
@@ -67,6 +79,7 @@ export default function App() {
 
     async function initRealtime() {
       let targetMatchId = 'demo';
+      if (active) setMatchLoading(true);
       try {
         const listRes = await api.matches();
         const demo = listRes.matches?.find((m) => m.id === 'demo') || listRes.matches?.[0] || null;
@@ -76,6 +89,8 @@ export default function App() {
         if (demo) targetMatchId = demo.id;
       } catch (err) {
         if (active) setMatchError(err.message || 'Unable to load live match');
+      } finally {
+        if (active) setMatchLoading(false);
       }
 
       if (!active) return;
@@ -147,7 +162,7 @@ export default function App() {
       active = false;
       socket?.close();
     };
-  }, []);
+  }, [retryCount]);
 
   // Load leaderboard & user prediction history
   useEffect(() => {
@@ -261,6 +276,7 @@ export default function App() {
             <button
               key={item.id}
               type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => {
                 setActiveNav(item.id);
                 setDrawerOpen(false);
@@ -323,6 +339,12 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen bg-kb-bg text-kb-text">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-xl focus:bg-violet-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-kb-border/60 bg-kb-sidebar lg:block">
         <div className="sticky top-0 h-screen">{SidebarContent}</div>
@@ -357,9 +379,32 @@ export default function App() {
             </button>
             <div className="hidden sm:block">
               <p className="text-xs font-medium text-kb-muted">
-                Phase 6 · Commentary & Ask the Match ({wsStatus})
+                Live Cricket Platform
               </p>
-              <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    wsStatus === 'connected'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : wsStatus === 'reconnecting'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                        : 'border-kb-border bg-kb-surface text-kb-muted'
+                  }`}
+                  aria-live="polite"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      wsStatus === 'connected'
+                        ? 'bg-emerald-400'
+                        : wsStatus === 'reconnecting'
+                          ? 'bg-amber-300'
+                          : 'bg-slate-400'
+                    }`}
+                  />
+                  WS: {wsStatus}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -399,7 +444,11 @@ export default function App() {
         </header>
 
         {/* Page body */}
-        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-4 pb-24 sm:p-6 lg:pb-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-4 pb-24 focus:outline-none sm:p-6 lg:pb-8"
+        >
           {/* Hero banner matching reference theme */}
           <section className="relative overflow-hidden rounded-3xl border border-kb-border/70 bg-gradient-to-r from-[#171b3d] via-[#241f57] to-[#131936] p-6 sm:p-8">
             <div
@@ -479,18 +528,41 @@ export default function App() {
               {matchError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
                 >
-                  {matchError}
+                  <span>{matchError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRetryCount((c) => c + 1)}
+                    className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-semibold text-amber-100 hover:bg-amber-500/30"
+                  >
+                    Retry
+                  </button>
                 </div>
               )}
-              <LiveMatchCard
-                match={demoMatch}
-                balls={balls}
-                isAdmin={user?.role === 'admin'}
-                onSimulate={handleSimulate}
-                simulating={simulating}
-              />
+              {matchLoading ? (
+                <div
+                  className="kb-card animate-pulse space-y-4 p-6"
+                  aria-busy="true"
+                  aria-label="Loading live match"
+                >
+                  <div className="h-5 w-40 rounded bg-kb-surface" />
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div className="h-16 rounded-xl bg-kb-surface" />
+                    <div className="h-16 rounded-xl bg-kb-surface" />
+                    <div className="h-16 rounded-xl bg-kb-surface" />
+                  </div>
+                  <div className="h-2 w-full rounded bg-kb-surface" />
+                </div>
+              ) : (
+                <LiveMatchCard
+                  match={demoMatch}
+                  balls={balls}
+                  isAdmin={user?.role === 'admin'}
+                  onSimulate={handleSimulate}
+                  simulating={simulating}
+                />
+              )}
               <div className="grid gap-6 lg:grid-cols-2">
                 <PredictionsPanel
                   match={demoMatch}
@@ -523,6 +595,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => setActiveNav(item.id)}
                 className={`flex flex-col items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium ${
                   isActive ? 'text-violet-400' : 'text-kb-muted'
