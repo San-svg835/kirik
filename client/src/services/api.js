@@ -70,6 +70,15 @@ export const api = {
     apiRequest(`/api/matches/${encodeURIComponent(id)}/balls?since=${encodeURIComponent(since)}`),
   scorecard: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/scorecard`),
+  directoryMatches: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/api/directory/matches${qs ? `?${qs}` : ''}`);
+  },
+  directoryTournaments: () => apiRequest('/api/directory/tournaments'),
+  directoryTeams: () => apiRequest('/api/directory/teams'),
+  directoryPlayers: () => apiRequest('/api/directory/players'),
+  directoryCompare: (type, a, b) =>
+    apiRequest(`/api/directory/compare?type=${encodeURIComponent(type)}&a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
   simulate: (id, action = 'step') =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/simulate`, {
       method: 'POST',

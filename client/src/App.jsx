@@ -22,6 +22,7 @@ import { AskMatchPanel } from './components/AskMatchPanel.jsx';
 import { InningsSummaryCard } from './components/InningsSummaryCard.jsx';
 import { PollsPanel } from './components/PollsPanel.jsx';
 import { ScorecardPanel } from './components/ScorecardPanel.jsx';
+import { DiscoveryPanel } from './components/DiscoveryPanel.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -649,6 +650,7 @@ export default function App() {
               )}
               <InningsSummaryCard summaries={summaries} />
               <ScorecardPanel scorecard={scorecard} />
+              <DiscoveryPanel />
               <div className="grid gap-6 lg:grid-cols-2">
                 <PredictionsPanel
                   match={demoMatch}
