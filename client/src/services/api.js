@@ -73,4 +73,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
+  predict: (id, payload) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/predictions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  myPredictions: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/predictions`),
+  leaderboard: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/leaderboard`),
 };

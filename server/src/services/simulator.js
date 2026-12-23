@@ -9,6 +9,7 @@ import {
   pickRandomDeliveryOutcome,
   shouldEndInnings,
 } from './scoring.js';
+import { scoreCompletedOver } from './predictionEngine.js';
 
 const DEFAULT_INTERVAL_MS = 2500;
 const timers = new Map();
@@ -263,6 +264,31 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
   };
 
   emitEvent(payload);
+
+  // Score predictions automatically when an over completes or an innings ends mid-over
+  if (overCompleted || endCheck.ended) {
+    try {
+      const scoredResult = await scoreCompletedOver({
+        matchId: match.matchId,
+        cycleId: ball.cycleId,
+        innings: ball.innings,
+        over: ball.over,
+      });
+      if (scoredResult.scored > 0) {
+        emitEvent({
+          type: 'leaderboard_update',
+          matchId: match.matchId,
+          innings: ball.innings,
+          over: ball.over,
+          actualRuns: scoredResult.actualRuns,
+          bucket: scoredResult.bucket,
+          scoredCount: scoredResult.scored,
+        });
+      }
+    } catch (err) {
+      console.error('[prediction scoring error]', err.message);
+    }
+  }
 
   return { ball: payload, match: match.toPublicJSON(), overCompleted, inningsEnded: endCheck.ended };
 }

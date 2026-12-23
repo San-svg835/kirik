@@ -15,15 +15,17 @@ import {
 import { useAuth } from './context/AuthContext.jsx';
 import { AuthCard } from './components/AuthCard.jsx';
 import { LiveMatchCard } from './components/LiveMatchCard.jsx';
+import { PredictionsPanel } from './components/PredictionsPanel.jsx';
+import { LeaderboardCard } from './components/LeaderboardCard.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home, ready: true },
   { id: 'live', label: 'Live Matches', icon: Radio, badge: 'LIVE', ready: true },
-  { id: 'predict', label: 'Predictions', icon: Sparkles, ready: false },
+  { id: 'predict', label: 'Predictions', icon: Sparkles, ready: true },
   { id: 'ask', label: 'Ask the Match', icon: MessageSquare, ready: false },
-  { id: 'leaderboard', label: 'Leaderboard', icon: Award, ready: false },
+  { id: 'leaderboard', label: 'Leaderboard', icon: Award, ready: true },
   { id: 'profile', label: 'My Profile', icon: UserIcon, ready: true },
 ];
 
@@ -37,6 +39,8 @@ export default function App() {
   const [matchError, setMatchError] = useState('');
   const [wsStatus, setWsStatus] = useState('connecting');
   const [simulating, setSimulating] = useState(false);
+  const [predictions, setPredictions] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -80,6 +84,15 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.type === 'leaderboard_update') {
+            api.leaderboard(targetMatchId).then((res) => {
+              if (active) setLeaderboard(res.leaderboard || []);
+            }).catch(() => {});
+            api.myPredictions(targetMatchId).then((res) => {
+              if (active) setPredictions(res.predictions || []);
+            }).catch(() => {});
+            return;
+          }
           if (msg.type === 'ball') {
             setBalls((prev) =>
               prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
@@ -120,6 +133,38 @@ export default function App() {
       socket?.close();
     };
   }, []);
+
+  // Load leaderboard & user prediction history
+  useEffect(() => {
+    let active = true;
+    api
+      .leaderboard('demo')
+      .then((res) => {
+        if (active) setLeaderboard(res.leaderboard || []);
+      })
+      .catch(() => {});
+
+    if (user) {
+      api
+        .myPredictions('demo')
+        .then((res) => {
+          if (active) setPredictions(res.predictions || []);
+        })
+        .catch(() => {});
+    } else {
+      setPredictions([]);
+    }
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  async function handlePredict(payload) {
+    const res = await api.predict('demo', payload);
+    if (res.prediction) {
+      setPredictions((prev) => [res.prediction, ...prev]);
+    }
+  }
 
   async function handleSimulate(action = 'step') {
     setSimulating(true);
@@ -277,7 +322,7 @@ export default function App() {
             </button>
             <div className="hidden sm:block">
               <p className="text-xs font-medium text-kb-muted">
-                Phase 3 · Realtime WebSocket ({wsStatus})
+                Phase 4 · Predictions & Leaderboard ({wsStatus})
               </p>
               <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
             </div>
@@ -380,6 +425,18 @@ export default function App() {
             ) : (
               <AuthCard onSuccess={() => setActiveNav('home')} />
             )
+          ) : activeNav === 'predict' ? (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <PredictionsPanel
+                match={demoMatch}
+                user={user}
+                history={predictions}
+                onSubmit={handlePredict}
+              />
+              <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
+            </div>
+          ) : activeNav === 'leaderboard' ? (
+            <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
           ) : (
             <div className="space-y-6">
               {matchError && (
@@ -397,6 +454,15 @@ export default function App() {
                 onSimulate={handleSimulate}
                 simulating={simulating}
               />
+              <div className="grid gap-6 lg:grid-cols-2">
+                <PredictionsPanel
+                  match={demoMatch}
+                  user={user}
+                  history={predictions}
+                  onSubmit={handlePredict}
+                />
+                <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
+              </div>
               {!user && activeNav === 'home' && <AuthCard onSuccess={() => setActiveNav('home')} />}
             </div>
           )}
