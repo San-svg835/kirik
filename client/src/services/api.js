@@ -64,4 +64,13 @@ export const api = {
       method: 'POST',
     }),
   me: () => apiRequest('/api/auth/me'),
+  matches: () => apiRequest('/api/matches'),
+  match: (id) => apiRequest(`/api/matches/${encodeURIComponent(id)}`),
+  matchBalls: (id, since = 0) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/balls?since=${encodeURIComponent(since)}`),
+  simulate: (id, action = 'step') =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/simulate`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
 };

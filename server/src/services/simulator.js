@@ -1,0 +1,303 @@
+import { Match } from '../models/Match.js';
+import { Ball } from '../models/Ball.js';
+import {
+  DEMO_SQUADS,
+  applyDeliveryToScore,
+  createInitialInningsScore,
+  getOverAndBall,
+  isLegalDelivery,
+  pickRandomDeliveryOutcome,
+  shouldEndInnings,
+} from './scoring.js';
+
+const DEFAULT_INTERVAL_MS = 2500;
+const timers = new Map();
+const listeners = new Set();
+
+export function onBallSimulated(callback) {
+  listeners.add(callback);
+  return () => listeners.delete(callback);
+}
+
+function emitEvent(event) {
+  for (const cb of listeners) {
+    try {
+      cb(event);
+    } catch (err) {
+      console.error('[simulator listener error]', err.message);
+    }
+  }
+}
+
+export async function ensureDemoMatch() {
+  let match = await Match.findOne({ matchId: 'demo' });
+  if (!match) {
+    match = await Match.create({
+      matchId: 'demo',
+      title: 'India vs Australia — Live Demo T20',
+      teamA: { name: DEMO_SQUADS.IND.name, shortName: DEMO_SQUADS.IND.shortName, flag: DEMO_SQUADS.IND.flag },
+      teamB: { name: DEMO_SQUADS.AUS.name, shortName: DEMO_SQUADS.AUS.shortName, flag: DEMO_SQUADS.AUS.flag },
+      format: 'T20',
+      oversLimit: 20,
+      gender: 'men',
+      level: 'international',
+      competition: 'Krikbuzz Live Demo Cup',
+      season: '2026',
+      venue: 'Krikbuzz Demo Arena',
+      status: 'live',
+      isDemo: true,
+      isSampleData: true,
+      cycleId: 1,
+      currentSeq: 0,
+      innings: 1,
+      phase: 'playing',
+      target: null,
+      statusText: 'India won the toss and elected to bat first',
+      simulatorEnabled: true,
+      scores: [createInitialInningsScore(1, 'IND', 'AUS')],
+      batterIndex: 0,
+      nonStrikerIndex: 1,
+      nextBatterIndex: 2,
+      bowlerIndex: 0,
+    });
+  } else {
+    // On server restart, make sure currentSeq is at least the highest persisted ball seq
+    const latestBall = await Ball.findOne({ matchId: 'demo' }).sort({ seq: -1 }).lean();
+    if (latestBall && latestBall.seq > match.currentSeq) {
+      match.currentSeq = latestBall.seq;
+      await match.save();
+    }
+  }
+  return match;
+}
+
+export async function advanceMatchOnce(matchId = 'demo', options = {}) {
+  const randomFn = options.randomFn || Math.random;
+  const normalizedId = String(matchId).toLowerCase();
+  const match = await Match.findOne({ matchId: normalizedId });
+  if (!match) {
+    const err = new Error(`Match '${normalizedId}' not found`);
+    err.status = 404;
+    throw err;
+  }
+
+  // Handle innings break or completed match loop restarts automatically
+  if (match.phase === 'innings_break') {
+    match.innings = 2;
+    match.phase = 'playing';
+    match.batterIndex = 0;
+    match.nonStrikerIndex = 1;
+    match.nextBatterIndex = 2;
+    match.bowlerIndex = 0;
+    match.scores.push(createInitialInningsScore(2, match.teamB.shortName, match.teamA.shortName));
+    match.statusText = `${match.teamB.name} need ${match.target} runs to win`;
+    await match.save();
+    emitEvent({ type: 'phase', matchId: match.matchId, phase: match.phase, innings: match.innings, cycleId: match.cycleId });
+  } else if (match.phase === 'completed') {
+    // Start a fresh cycle; NEVER reset currentSeq!
+    match.cycleId += 1;
+    match.innings = 1;
+    match.phase = 'playing';
+    match.target = null;
+    match.status = 'live';
+    match.scores = [createInitialInningsScore(1, match.teamA.shortName, match.teamB.shortName)];
+    match.batterIndex = 0;
+    match.nonStrikerIndex = 1;
+    match.nextBatterIndex = 2;
+    match.bowlerIndex = 0;
+    match.statusText = `Cycle #${match.cycleId}: ${match.teamA.name} batting first`;
+    await match.save();
+    emitEvent({ type: 'cycle_restart', matchId: match.matchId, cycleId: match.cycleId });
+  }
+
+  const scoreIdx = match.scores.findIndex((s) => s.innings === match.innings);
+  const currentScoreObj =
+    scoreIdx >= 0
+      ? match.scores[scoreIdx].toObject
+        ? match.scores[scoreIdx].toObject()
+        : { ...match.scores[scoreIdx] }
+      : createInitialInningsScore(
+          match.innings,
+          match.innings === 1 ? match.teamA.shortName : match.teamB.shortName,
+          match.innings === 1 ? match.teamB.shortName : match.teamA.shortName
+        );
+
+  const battingSquad = DEMO_SQUADS[currentScoreObj.battingTeam] || DEMO_SQUADS.IND;
+  const bowlingSquad = DEMO_SQUADS[currentScoreObj.bowlingTeam] || DEMO_SQUADS.AUS;
+
+  const outcome = options.outcome || pickRandomDeliveryOutcome(randomFn);
+  const isLegal = isLegalDelivery(outcome.extras.type);
+  const totalRuns = outcome.runsOffBat + outcome.extras.runs;
+  const { over, ballInOver } = getOverAndBall(currentScoreObj.legalBalls, isLegal);
+
+  const batter = battingSquad.batters[match.batterIndex % battingSquad.batters.length];
+  const bowler = bowlingSquad.bowlers[match.bowlerIndex % bowlingSquad.bowlers.length];
+  const fielder =
+    outcome.isWicket && (outcome.wicketKind === 'caught' || outcome.wicketKind === 'runout' || outcome.wicketKind === 'stumped')
+      ? bowlingSquad.batters[Math.floor(randomFn() * bowlingSquad.batters.length)]
+      : null;
+
+  const updatedScore = applyDeliveryToScore(currentScoreObj, {
+    runsOffBat: outcome.runsOffBat,
+    extras: outcome.extras,
+    isWicket: outcome.isWicket,
+  });
+
+  const nextSeq = match.currentSeq + 1;
+
+  const ball = await Ball.create({
+    matchId: match.matchId,
+    cycleId: match.cycleId,
+    seq: nextSeq,
+    innings: match.innings,
+    over,
+    ballInOver,
+    isLegal,
+    batter,
+    bowler,
+    runs: totalRuns,
+    runsOffBat: outcome.runsOffBat,
+    extras: outcome.extras,
+    isWicket: outcome.isWicket,
+    wicket: outcome.isWicket
+      ? {
+          kind: outcome.wicketKind,
+          batterOut: batter,
+          fielder,
+        }
+      : null,
+    scoreboard: {
+      runs: updatedScore.runs,
+      wickets: updatedScore.wickets,
+      legalBalls: updatedScore.legalBalls,
+      overs: updatedScore.overs,
+      runRate: updatedScore.runRate,
+    },
+  });
+
+  // Update striker/non-striker/bowler indices
+  if (outcome.isWicket) {
+    match.batterIndex = match.nextBatterIndex;
+    match.nextBatterIndex += 1;
+  } else if (outcome.runsOffBat % 2 === 1) {
+    const tmp = match.batterIndex;
+    match.batterIndex = match.nonStrikerIndex;
+    match.nonStrikerIndex = tmp;
+  }
+
+  // Over completed? Rotate strike and bowler
+  const overCompleted = isLegal && updatedScore.legalBalls % 6 === 0;
+  if (overCompleted) {
+    const tmp = match.batterIndex;
+    match.batterIndex = match.nonStrikerIndex;
+    match.nonStrikerIndex = tmp;
+    match.bowlerIndex = (match.bowlerIndex + 1) % bowlingSquad.bowlers.length;
+  }
+
+  // Persist updated score and seq
+  if (scoreIdx >= 0) {
+    match.scores[scoreIdx] = updatedScore;
+  } else {
+    match.scores.push(updatedScore);
+  }
+  match.currentSeq = nextSeq;
+  match.lastBallAt = new Date();
+
+  const endCheck = shouldEndInnings(
+    updatedScore,
+    match.oversLimit,
+    match.innings === 2 ? match.target : null
+  );
+
+  if (endCheck.ended) {
+    if (match.innings === 1) {
+      match.target = updatedScore.runs + 1;
+      match.phase = 'innings_break';
+      match.statusText = `Innings break — ${match.teamB.name} need ${match.target} runs`;
+    } else {
+      match.phase = 'completed';
+      const firstScore = match.scores.find((s) => s.innings === 1)?.runs || 0;
+      if (updatedScore.runs >= match.target) {
+        const wktsLeft = 10 - updatedScore.wickets;
+        match.statusText = `${match.teamB.name} won by ${wktsLeft} wicket${wktsLeft === 1 ? '' : 's'}`;
+      } else if (updatedScore.runs === firstScore) {
+        match.statusText = 'Match tied!';
+      } else {
+        const margin = firstScore - updatedScore.runs;
+        match.statusText = `${match.teamA.name} won by ${margin} run${margin === 1 ? '' : 's'}`;
+      }
+    }
+  } else if (match.innings === 2 && match.target !== null) {
+    const runsNeeded = Math.max(0, match.target - updatedScore.runs);
+    const ballsLeft = Math.max(0, match.oversLimit * 6 - updatedScore.legalBalls);
+    match.statusText = `${match.teamB.name} need ${runsNeeded} run${runsNeeded === 1 ? '' : 's'} in ${ballsLeft} ball${ballsLeft === 1 ? '' : 's'}`;
+  } else {
+    match.statusText = `${battingSquad.name} ${updatedScore.runs}/${updatedScore.wickets} (${updatedScore.overs} ov)`;
+  }
+
+  match.markModified('scores');
+  await match.save();
+
+  const payload = {
+    type: 'ball',
+    matchId: match.matchId,
+    cycleId: ball.cycleId,
+    seq: ball.seq,
+    innings: ball.innings,
+    over: ball.over,
+    ballInOver: ball.ballInOver,
+    isLegal: ball.isLegal,
+    batter: ball.batter,
+    bowler: ball.bowler,
+    runs: ball.runs,
+    runsOffBat: ball.runsOffBat,
+    extras: ball.extras,
+    isWicket: ball.isWicket,
+    wicket: ball.wicket,
+    commentary: ball.commentary,
+    scoreboard: ball.scoreboard,
+    statusText: match.statusText,
+    phase: match.phase,
+    target: match.target,
+    createdAt: ball.createdAt,
+  };
+
+  emitEvent(payload);
+
+  return { ball: payload, match: match.toPublicJSON(), overCompleted, inningsEnded: endCheck.ended };
+}
+
+export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS) {
+  const normalizedId = String(matchId).toLowerCase();
+  if (timers.has(normalizedId)) return;
+
+  let runningTick = false;
+  const timer = setInterval(async () => {
+    if (runningTick) return;
+    runningTick = true;
+    try {
+      await advanceMatchOnce(normalizedId);
+    } catch (err) {
+      console.error(`[simulator ${normalizedId}] tick failed:`, err.message);
+    } finally {
+      runningTick = false;
+    }
+  }, intervalMs);
+
+  timers.set(normalizedId, timer);
+}
+
+export function stopSimulatorLoop(matchId = 'demo') {
+  const normalizedId = String(matchId).toLowerCase();
+  const timer = timers.get(normalizedId);
+  if (timer) {
+    clearInterval(timer);
+    timers.delete(normalizedId);
+  }
+}
+
+export function stopAllSimulators() {
+  for (const id of timers.keys()) {
+    stopSimulatorLoop(id);
+  }
+}

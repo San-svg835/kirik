@@ -14,11 +14,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from './context/AuthContext.jsx';
 import { AuthCard } from './components/AuthCard.jsx';
+import { LiveMatchCard } from './components/LiveMatchCard.jsx';
 import { api } from './services/api.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home, ready: true },
-  { id: 'live', label: 'Live Matches', icon: Radio, badge: 'LIVE', ready: false },
+  { id: 'live', label: 'Live Matches', icon: Radio, badge: 'LIVE', ready: true },
   { id: 'predict', label: 'Predictions', icon: Sparkles, ready: false },
   { id: 'ask', label: 'Ask the Match', icon: MessageSquare, ready: false },
   { id: 'leaderboard', label: 'Leaderboard', icon: Award, ready: false },
@@ -30,6 +31,10 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [health, setHealth] = useState({ state: 'loading', status: '' });
+  const [demoMatch, setDemoMatch] = useState(null);
+  const [balls, setBalls] = useState([]);
+  const [matchError, setMatchError] = useState('');
+  const [simulating, setSimulating] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -45,6 +50,64 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Poll demo match + incremental balls (replaced by native WS replay in Phase 3)
+  useEffect(() => {
+    let active = true;
+    let lastSeq = 0;
+
+    async function fetchLiveState() {
+      try {
+        const listRes = await api.matches();
+        const demo = listRes.matches?.find((m) => m.id === 'demo') || listRes.matches?.[0] || null;
+        if (!active) return;
+        setDemoMatch(demo);
+        setMatchError('');
+        if (demo) {
+          const ballsRes = await api.matchBalls(demo.id, lastSeq);
+          if (!active) return;
+          const incoming = ballsRes.balls || [];
+          if (incoming.length > 0) {
+            lastSeq = incoming[incoming.length - 1].seq;
+            setBalls((prev) => {
+              const seen = new Set(prev.map((b) => b.seq));
+              const merged = [...prev];
+              for (const b of incoming) {
+                if (!seen.has(b.seq)) merged.push(b);
+              }
+              return merged.slice(-60);
+            });
+          }
+        }
+      } catch (err) {
+        if (active) setMatchError(err.message || 'Unable to load live match');
+      }
+    }
+
+    fetchLiveState();
+    const timer = setInterval(fetchLiveState, 2500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function handleSimulate(action = 'step') {
+    setSimulating(true);
+    try {
+      const res = await api.simulate('demo', action);
+      if (res.match) setDemoMatch(res.match);
+      if (res.ball) {
+        setBalls((prev) =>
+          prev.some((b) => b.seq === res.ball.seq) ? prev : [...prev, res.ball].slice(-60)
+        );
+      }
+    } catch (err) {
+      setMatchError(err.message || 'Simulation failed');
+    } finally {
+      setSimulating(false);
+    }
+  }
 
   const initials = user?.name
     ? user.name
@@ -184,7 +247,7 @@ export default function App() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="hidden sm:block">
-              <p className="text-xs font-medium text-kb-muted">Phase 1 · Auth & Foundation</p>
+              <p className="text-xs font-medium text-kb-muted">Phase 2 · Live Simulator & Scoreboard</p>
               <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
             </div>
           </div>
@@ -261,13 +324,13 @@ export default function App() {
             </div>
           </section>
 
-          {loading ? (
-            <div className="kb-card p-8 text-center text-sm text-kb-muted">
-              Checking your session...
-            </div>
-          ) : user ? (
-            <section className="grid gap-4 md:grid-cols-2">
-              <div className="kb-card p-6">
+          {activeNav === 'profile' ? (
+            loading ? (
+              <div className="kb-card p-8 text-center text-sm text-kb-muted">
+                Checking your session...
+              </div>
+            ) : user ? (
+              <section className="kb-card max-w-xl p-6">
                 <h3 className="text-lg font-bold text-white">Signed in as {user.name}</h3>
                 <p className="mt-1 text-sm text-kb-muted">{user.email}</p>
                 <div className="mt-4 flex flex-wrap gap-2">
@@ -282,18 +345,29 @@ export default function App() {
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   Log out
                 </button>
-              </div>
-
-              <div className="kb-card p-6">
-                <h3 className="text-lg font-bold text-white">Next up</h3>
-                <p className="mt-2 text-sm text-kb-muted">
-                  Phase 1 (project setup, health check, and authentication) is active. In Phase 2,
-                  the live demo match simulator, scoreboard, and ball-by-ball feed will appear here.
-                </p>
-              </div>
-            </section>
+              </section>
+            ) : (
+              <AuthCard onSuccess={() => setActiveNav('home')} />
+            )
           ) : (
-            <AuthCard onSuccess={() => setActiveNav('home')} />
+            <div className="space-y-6">
+              {matchError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+                >
+                  {matchError}
+                </div>
+              )}
+              <LiveMatchCard
+                match={demoMatch}
+                balls={balls}
+                isAdmin={user?.role === 'admin'}
+                onSimulate={handleSimulate}
+                simulating={simulating}
+              />
+              {!user && activeNav === 'home' && <AuthCard onSuccess={() => setActiveNav('home')} />}
+            </div>
           )}
         </main>
       </div>
