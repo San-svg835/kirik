@@ -1,0 +1,328 @@
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  Award,
+  Home,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Radio,
+  ShieldCheck,
+  Sparkles,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { useAuth } from './context/AuthContext.jsx';
+import { AuthCard } from './components/AuthCard.jsx';
+import { api } from './services/api.js';
+
+const NAV_ITEMS = [
+  { id: 'home', label: 'Home', icon: Home, ready: true },
+  { id: 'live', label: 'Live Matches', icon: Radio, badge: 'LIVE', ready: false },
+  { id: 'predict', label: 'Predictions', icon: Sparkles, ready: false },
+  { id: 'ask', label: 'Ask the Match', icon: MessageSquare, ready: false },
+  { id: 'leaderboard', label: 'Leaderboard', icon: Award, ready: false },
+  { id: 'profile', label: 'My Profile', icon: UserIcon, ready: true },
+];
+
+export default function App() {
+  const { user, loading, logout } = useAuth();
+  const [activeNav, setActiveNav] = useState('home');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [health, setHealth] = useState({ state: 'loading', status: '' });
+
+  useEffect(() => {
+    let active = true;
+    api
+      .health()
+      .then((res) => {
+        if (active) setHealth({ state: 'ok', status: res.status });
+      })
+      .catch(() => {
+        if (active) setHealth({ state: 'error', status: 'unreachable' });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const initials = user?.name
+    ? user.name
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase()
+    : 'KB';
+
+  const SidebarContent = (
+    <div className="flex h-full flex-col">
+      {/* Brand */}
+      <div className="flex items-center justify-between px-4 py-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-glow">
+            <Activity className="h-5 w-5 text-white" aria-hidden="true" />
+          </div>
+          <div className="leading-tight">
+            <span className="block text-base font-extrabold tracking-tight text-white">
+              Krikbuzz
+            </span>
+            <span className="block text-xs font-bold tracking-wide text-violet-400">Live</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          aria-label="Close navigation menu"
+          className="rounded-lg p-1.5 text-kb-muted hover:bg-kb-surface hover:text-white lg:hidden"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Nav links */}
+      <nav className="flex-1 space-y-1 px-3 py-2" aria-label="Main navigation">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeNav === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveNav(item.id);
+                setDrawerOpen(false);
+              }}
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                isActive
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-glow'
+                  : 'text-kb-muted hover:bg-kb-surface hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </span>
+              {item.badge && (
+                <span className="rounded-md bg-kb-live px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  {item.badge}
+                </span>
+              )}
+              {!item.ready && !item.badge && (
+                <span className="text-[10px] font-medium text-kb-muted/70">Soon</span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Footer status */}
+      <div className="border-t border-kb-border/60 p-4">
+        <div className="flex items-center justify-between rounded-xl border border-kb-border/70 bg-kb-bg/60 px-3 py-2 text-xs">
+          <span className="text-kb-muted">API Health</span>
+          <span
+            className={`inline-flex items-center gap-1.5 font-semibold ${
+              health.state === 'ok'
+                ? 'text-emerald-400'
+                : health.state === 'error'
+                  ? 'text-red-400'
+                  : 'text-amber-300'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                health.state === 'ok'
+                  ? 'bg-emerald-400'
+                  : health.state === 'error'
+                    ? 'bg-red-400'
+                    : 'bg-amber-300'
+              }`}
+            />
+            {health.state === 'ok'
+              ? 'ok'
+              : health.state === 'error'
+                ? 'offline'
+                : 'checking'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-kb-bg text-kb-text">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-kb-border/60 bg-kb-sidebar lg:block">
+        <div className="sticky top-0 h-screen">{SidebarContent}</div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] border-r border-kb-border bg-kb-sidebar">
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top bar */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-kb-border/60 bg-kb-bg/90 px-4 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              className="rounded-xl border border-kb-border bg-kb-surface p-2 text-kb-text lg:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="hidden sm:block">
+              <p className="text-xs font-medium text-kb-muted">Phase 1 · Auth & Foundation</p>
+              <h1 className="text-sm font-bold text-white">Krikbuzz Live</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {user ? (
+              <>
+                <div className="flex items-center gap-2.5 rounded-full border border-kb-border bg-kb-surface py-1 pl-1 pr-3">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-xs font-bold text-white">
+                    {initials}
+                  </span>
+                  <span className="hidden text-sm font-medium text-white sm:inline">
+                    {user.name}
+                  </span>
+                  <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">
+                    {user.role}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="kb-btn-secondary px-3 py-1.5 text-xs"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Log out</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveNav('profile')}
+                className="kb-btn-primary px-3.5 py-1.5 text-xs"
+              >
+                Sign in
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Page body */}
+        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-4 pb-24 sm:p-6 lg:pb-8">
+          {/* Hero banner matching reference theme */}
+          <section className="relative overflow-hidden rounded-3xl border border-kb-border/70 bg-gradient-to-r from-[#171b3d] via-[#241f57] to-[#131936] p-6 sm:p-8">
+            <div
+              className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-violet-600/25 blur-3xl"
+              aria-hidden="true"
+            />
+            <div className="relative flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-300">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  Live Cricket Platform
+                </span>
+                <h2 className="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                  Krikbuzz Live
+                </h2>
+                <p className="mt-1 text-lg font-medium text-kb-muted">
+                  Feel the Cricket. <span className="font-bold text-violet-400">Live!</span>
+                </p>
+              </div>
+              <div className="kb-card flex items-center gap-3 p-4">
+                <ShieldCheck className="h-8 w-8 text-emerald-400" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-medium text-kb-muted">Backend Status</p>
+                  <p className="text-sm font-bold text-white">
+                    {health.state === 'ok'
+                      ? 'Healthy (status: ok)'
+                      : health.state === 'error'
+                        ? 'Server unreachable'
+                        : 'Checking health...'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {loading ? (
+            <div className="kb-card p-8 text-center text-sm text-kb-muted">
+              Checking your session...
+            </div>
+          ) : user ? (
+            <section className="grid gap-4 md:grid-cols-2">
+              <div className="kb-card p-6">
+                <h3 className="text-lg font-bold text-white">Signed in as {user.name}</h3>
+                <p className="mt-1 text-sm text-kb-muted">{user.email}</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <span className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1 text-xs font-semibold uppercase text-violet-300">
+                    Role: {user.role}
+                  </span>
+                  <span className="rounded-lg border border-kb-border bg-kb-surface px-3 py-1 text-xs text-kb-muted">
+                    Authenticated via Bearer JWT
+                  </span>
+                </div>
+                <button type="button" onClick={logout} className="kb-btn-secondary mt-5">
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Log out
+                </button>
+              </div>
+
+              <div className="kb-card p-6">
+                <h3 className="text-lg font-bold text-white">Next up</h3>
+                <p className="mt-2 text-sm text-kb-muted">
+                  Phase 1 (project setup, health check, and authentication) is active. In Phase 2,
+                  the live demo match simulator, scoreboard, and ball-by-ball feed will appear here.
+                </p>
+              </div>
+            </section>
+          ) : (
+            <AuthCard onSuccess={() => setActiveNav('home')} />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile bottom nav */}
+      <nav
+        className="fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-kb-border/70 bg-kb-sidebar/95 py-2 backdrop-blur-md lg:hidden"
+        aria-label="Mobile navigation"
+      >
+        {NAV_ITEMS.filter((i) => ['home', 'live', 'predict', 'profile'].includes(i.id)).map(
+          (item) => {
+            const Icon = item.icon;
+            const isActive = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveNav(item.id)}
+                className={`flex flex-col items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium ${
+                  isActive ? 'text-violet-400' : 'text-kb-muted'
+                }`}
+              >
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                <span>{item.label.split(' ')[0]}</span>
+              </button>
+            );
+          }
+        )}
+      </nav>
+    </div>
+  );
+}

@@ -1,0 +1,37 @@
+import express from 'express';
+import cors from 'cors';
+import { env } from './config/env.js';
+import healthRouter from './routes/health.js';
+import authRouter from './routes/auth.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+
+export function createApp() {
+  const app = express();
+
+  const allowedOrigins = env.clientOrigin
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+      credentials: true,
+    })
+  );
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.use('/api/health', healthRouter);
+  app.use('/api/auth', authRouter);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}

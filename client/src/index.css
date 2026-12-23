@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #0b0d1f;
+    color: #f8fafc;
+    min-height: 100vh;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #8b7cf8;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .kb-card {
+    @apply rounded-2xl border border-kb-border/70 bg-kb-card/90 backdrop-blur-sm;
+  }
+
+  .kb-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-glow transition hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .kb-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-kb-border bg-kb-surface px-4 py-2.5 text-sm font-medium text-kb-text transition hover:border-kb-accent/60 hover:bg-kb-card disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .kb-input {
+    @apply w-full rounded-xl border border-kb-border bg-kb-bg/70 px-3.5 py-2.5 text-sm text-kb-text placeholder-kb-muted/70 transition focus:border-kb-accent focus:outline-none focus:ring-2 focus:ring-kb-accent/30;
+  }
+}
