@@ -94,4 +94,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ question }),
     }),
+  summaries: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/summaries`),
 };

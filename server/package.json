@@ -18,6 +18,7 @@
     "jsonwebtoken": "^9.0.2",
     "krikbuzz-live": "file:..",
     "mongoose": "^8.9.5",
+    "redis": "^6.4.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {

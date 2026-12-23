@@ -12,6 +12,7 @@ import {
 } from './scoring.js';
 import { scoreCompletedOver } from './predictionEngine.js';
 import { generateBallCommentary } from './commentary.js';
+import { generateAndSaveInningsSummary } from './inningsSummary.js';
 
 const DEFAULT_INTERVAL_MS = 2500;
 const timers = new Map();
@@ -332,10 +333,24 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     }
   }
 
+  // Generate 3-highlight innings summary (G2) when an innings ends
+  let inningsSummary = null;
+  if (endCheck.ended) {
+    try {
+      inningsSummary = await generateAndSaveInningsSummary(match, ball.innings, {
+        aiFn: options.summaryAiFn,
+      });
+      emitEvent(inningsSummary);
+    } catch (err) {
+      console.error('[innings summary error]', err.message);
+    }
+  }
+
   return {
     ball: { ...payload, commentary: commentaryText },
     commentary: commentaryText,
     commentarySource,
+    inningsSummary,
     match: match.toPublicJSON(),
     overCompleted,
     inningsEnded: endCheck.ended,

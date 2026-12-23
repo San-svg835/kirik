@@ -19,6 +19,7 @@ import { PredictionsPanel } from './components/PredictionsPanel.jsx';
 import { LeaderboardCard } from './components/LeaderboardCard.jsx';
 import { ChatRoom } from './components/ChatRoom.jsx';
 import { AskMatchPanel } from './components/AskMatchPanel.jsx';
+import { InningsSummaryCard } from './components/InningsSummaryCard.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -45,6 +46,7 @@ export default function App() {
   const [predictions, setPredictions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
+  const [summaries, setSummaries] = useState([]);
   const [retryCount, setRetryCount] = useState(0);
 
   // Allow keyboard Escape to close the mobile navigation drawer
@@ -102,6 +104,12 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.type === 'innings_summary') {
+            setSummaries((prev) =>
+              prev.some((s) => s.id === msg.id) ? prev : [msg, ...prev].slice(0, 10)
+            );
+            return;
+          }
           if (msg.type === 'commentary' && typeof msg.seq === 'number') {
             setBalls((prev) =>
               prev.map((b) => (b.seq === msg.seq ? { ...b, commentary: msg.commentary } : b))
@@ -178,6 +186,13 @@ export default function App() {
       .chatHistory('demo')
       .then((res) => {
         if (active) setChatMessages(res.messages || []);
+      })
+      .catch(() => {});
+
+    api
+      .summaries('demo')
+      .then((res) => {
+        if (active) setSummaries(res.summaries || []);
       })
       .catch(() => {});
 
@@ -563,6 +578,7 @@ export default function App() {
                   simulating={simulating}
                 />
               )}
+              <InningsSummaryCard summaries={summaries} />
               <div className="grid gap-6 lg:grid-cols-2">
                 <PredictionsPanel
                   match={demoMatch}

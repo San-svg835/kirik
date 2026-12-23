@@ -62,11 +62,14 @@ Authentication: `Authorization: Bearer <token>` (JWT issued by signup/login).
   - Moderation runs **before** saving or broadcasting (`HTTP 422` if blocked). Uses AI provider when configured; falls back to word filter if AI fails or is unavailable.
   - Response `201`: `{ "message": { ... } }`
 
-### AI: Ask the Match
+### AI: Ask the Match & Innings Summaries
 - **`POST /api/matches/:id/ask`**
   - Body: `{ "question": "What is the current score?" }`
   - Code calculates all facts from stored `Match` and `Ball` records. AI only phrases verified facts, with a programmatic guard rejecting any invented number. Unanswerable questions are refused.
   - Response `200`: `{ "answer": "..." }`
+- **`GET /api/matches/:id/summaries`**
+  - Returns stored innings summaries with 3 highlights (`G2`).
+  - Response `200`: `{ "summaries": [ { "type": "innings_summary", "cycleId", "innings", "battingTeam", "runs", "wickets", "overs", "summary", "highlights": [ "...", "...", "..." ] } ] }`
 
 ---
 
