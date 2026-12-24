@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   Pin,
   Radio,
+  Shield,
   Sparkles,
   Sun,
   Tv,
@@ -43,6 +44,7 @@ const NAV_ITEMS = [
   { id: 'squad', label: 'Squad Zone', icon: Users },
   { id: 'discovery', label: 'Match Centre', icon: Compass },
   { id: 'profile', label: 'My Profile', icon: UserIcon },
+  { id: 'admin', label: 'Admin', icon: Shield, adminOnly: true },
 ];
 
 export default function App() {
@@ -524,7 +526,7 @@ export default function App() {
 
       {/* Nav links */}
       <nav className="flex-1 space-y-1 px-3 py-3" aria-label="Main navigation">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
           const Icon = item.icon;
           const isActive = activeNav === item.id;
           return (
@@ -928,6 +930,55 @@ export default function App() {
 
           {/* MATCH CENTRE & DISCOVERY PAGE */}
           {activeNav === 'discovery' && <DiscoveryPanel />}
+
+          {/* ADMIN PAGE (Wireframe: Admin controls for Live match, Predictions, Polls) */}
+          {activeNav === 'admin' && user?.role === 'admin' && (
+            <div className="space-y-6">
+              <section className="kb-card p-5 sm:p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Shield className="h-5 w-5 text-kb-accent" aria-hidden="true" />
+                    <h2 className="text-lg font-bold text-kb-text">Admin Control Panel</h2>
+                  </div>
+                  <span className="rounded-full border border-kb-border bg-kb-secondary px-2.5 py-0.5 text-[11px] font-semibold text-kb-text">
+                    Seq #{demoMatch?.currentSeq ?? 0} · Cycle #{demoMatch?.cycleId ?? 1}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={simulating}
+                    onClick={() => handleSimulate('step')}
+                    className="kb-btn-primary text-xs"
+                  >
+                    Step +1 Ball
+                  </button>
+                  <button
+                    type="button"
+                    disabled={simulating}
+                    onClick={() => handleSimulate('start')}
+                    className="kb-btn-secondary text-xs"
+                  >
+                    Start Auto-Simulator
+                  </button>
+                  <button
+                    type="button"
+                    disabled={simulating}
+                    onClick={() => handleSimulate('stop')}
+                    className="kb-btn-secondary text-xs"
+                  >
+                    Stop Auto-Simulator
+                  </button>
+                </div>
+              </section>
+              <PollsPanel
+                polls={polls}
+                user={user}
+                onVote={handleVotePoll}
+                onCreate={handleCreatePoll}
+              />
+            </div>
+          )}
 
           {/* PROFILE PAGE */}
           {activeNav === 'profile' && (

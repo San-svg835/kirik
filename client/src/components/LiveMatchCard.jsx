@@ -58,22 +58,27 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
         </div>
       </div>
 
-      {/* Main Scoreboard matching wireframe */}
+      {/* Main Scoreboard matching wireframe (Team A Score dial, VS/Need, Team B/Run Rate dial) */}
       <div className="grid items-center gap-4 rounded-xl border border-kb-border bg-kb-surface p-4 sm:grid-cols-3">
-        {/* Team A */}
+        {/* Team A + Score */}
         <div className="flex items-center gap-3">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-kb-border bg-kb-card text-2xl">
-            {match.teamA?.flag || '🏏'}
-          </span>
+          <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-full border-2 border-kb-primary bg-kb-card text-center">
+            <span className="text-sm font-extrabold leading-none text-kb-text">
+              {inn1 ? `${inn1.runs}/${inn1.wickets}` : '0/0'}
+            </span>
+            <span className="mt-0.5 text-[9px] font-semibold text-kb-muted">
+              {inn1 ? inn1.overs : '0.0'} ov
+            </span>
+          </div>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-kb-muted">
-              {match.teamA?.name}
+              {match.teamA?.flag || '🏏'} {match.teamA?.name}
             </p>
-            <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
+            <p className="text-lg font-extrabold text-kb-text">
               {inn1 ? `${inn1.runs}/${inn1.wickets}` : '0/0'}
             </p>
             <p className="text-xs text-kb-muted">
-              ({inn1 ? inn1.overs : '0.0'} ov) · RR {inn1 ? inn1.runRate.toFixed(2) : '0.00'}
+              RR {inn1 ? inn1.runRate.toFixed(2) : '0.00'}
             </p>
           </div>
         </div>
@@ -87,16 +92,19 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
           </p>
         </div>
 
-        {/* Team B */}
+        {/* Team B + Run Rate dial */}
         <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-right">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-kb-border bg-kb-card text-2xl">
-            {match.teamB?.flag || '🏏'}
-          </span>
+          <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-full border-2 border-kb-accent bg-kb-card text-center">
+            <span className="text-sm font-extrabold leading-none text-kb-text">
+              {activeScore ? activeScore.runRate.toFixed(1) : '0.0'}
+            </span>
+            <span className="mt-0.5 text-[9px] font-semibold text-kb-muted">CRR</span>
+          </div>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-kb-muted">
-              {match.teamB?.name}
+              {match.teamB?.name} {match.teamB?.flag || '🏏'}
             </p>
-            <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
+            <p className="text-lg font-extrabold text-kb-text">
               {inn2 ? `${inn2.runs}/${inn2.wickets}` : 'Yet to bat'}
             </p>
             {inn2 && (
