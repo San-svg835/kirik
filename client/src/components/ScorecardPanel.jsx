@@ -351,6 +351,30 @@ export function ScorecardPanel({ scorecard, mode = 'all' }) {
             />
           </div>
 
+          {inningsList.length === 2 && (
+            <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-bold text-kb-text">Over-by-Over Team Comparison</span>
+                <span className="text-[11px] text-kb-muted">
+                  {inningsList[0].battingTeam} vs {inningsList[1].battingTeam}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {inningsList[0].overByOver.slice(0, 8).map((o1, idx) => {
+                  const o2 = inningsList[1].overByOver[idx];
+                  return (
+                    <div key={o1.over} className="rounded-lg border border-kb-border bg-kb-card p-2">
+                      <span className="block text-[10px] font-semibold text-kb-muted">Over {o1.displayOver}</span>
+                      <span className="text-kb-primary font-bold">{inningsList[0].battingTeam}: {o1.runs}</span>
+                      <span className="mx-1 text-kb-muted">|</span>
+                      <span className="text-kb-accent font-bold">{inningsList[1].battingTeam}: {o2 ? o2.runs : '—'}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
             <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
               <p className="text-kb-muted">5. Boundaries Analysis</p>

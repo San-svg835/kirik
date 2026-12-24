@@ -514,7 +514,7 @@ export default function App() {
           <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-14">
             {/* Left: Sign In / Sign Up */}
             <div className="lg:col-span-5">
-              <AuthCard onSuccess={() => setActiveNav('home')} />
+              <AuthCard onSuccess={(u) => setActiveNav(u?.role === 'admin' ? 'admin' : 'home')} />
             </div>
 
             {/* Right: Hero + 2 Live Match Previews */}
