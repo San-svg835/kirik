@@ -501,6 +501,53 @@ router.patch('/settings', async (req, res, next) => {
   }
 });
 
+// DLS Calculator (ICC Standard Edition equations: G50 = 245; requires legitimate resource % R1 & R2)
+router.post('/dls', async (req, res) => {
+  const firstInningsScore = Number(req.body?.firstInningsScore);
+  const currentTeam2Score = Number(req.body?.currentTeam2Score || 0);
+  const r1 = Number(req.body?.resourceTeam1Pct);
+  const r2 = Number(req.body?.resourceTeam2Pct);
+  const format = ['T20', 'ODI'].includes(req.body?.format) ? req.body.format : 'T20';
+  const g50 = 245;
+
+  if (!Number.isFinite(firstInningsScore) || firstInningsScore < 0) {
+    return res.status(400).json({ error: 'Valid firstInningsScore is required' });
+  }
+  if (!Number.isFinite(r1) || r1 <= 0 || r1 > 100 || !Number.isFinite(r2) || r2 <= 0 || r2 > 100) {
+    return res.status(400).json({
+      error: 'Legitimate resource percentages R1 and R2 (between 0.1 and 100) from the ICC DLS table are required.',
+    });
+  }
+
+  let parScore;
+  let methodNote;
+  if (r2 < r1) {
+    parScore = Math.floor(firstInningsScore * (r2 / r1));
+    methodNote = `R2 (${r2}%) < R1 (${r1}%): Par = floor(${firstInningsScore} × ${r2} / ${r1})`;
+  } else if (r2 === r1) {
+    parScore = Math.floor(firstInningsScore);
+    methodNote = `R2 (${r2}%) = R1 (${r1}%): Par = ${firstInningsScore}`;
+  } else {
+    parScore = Math.floor(firstInningsScore + g50 * ((r2 - r1) / 100));
+    methodNote = `R2 (${r2}%) > R1 (${r1}%): Par = floor(${firstInningsScore} + ${g50} × (${r2} - ${r1}) / 100)`;
+  }
+
+  const revisedTarget = parScore + 1;
+  const requiredRuns = Math.max(0, revisedTarget - currentTeam2Score);
+
+  return res.json({
+    method: 'ICC Duckworth-Lewis Standard Edition (G50 = 245)',
+    format,
+    resourceTeam1Pct: r1,
+    resourceTeam2Pct: r2,
+    parScore,
+    revisedTarget,
+    requiredRuns,
+    calculationDetails: methodNote,
+    note: 'Read-only calculation. Actual match scores are not modified.',
+  });
+});
+
 // AI STATUS (never exposes keys)
 router.get('/ai-status', (_req, res) => {
   const provider = getActiveProvider();

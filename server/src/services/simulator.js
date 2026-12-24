@@ -38,21 +38,42 @@ function emitEvent(event) {
   }
 }
 
-export async function ensureDemoMatch() {
-  let match = await Match.findOne({ matchId: 'demo' });
+const MATCH_PRESETS = {
+  demo: {
+    matchId: 'demo',
+    title: 'India vs Australia — Live Demo T20',
+    teamA: { name: DEMO_SQUADS.IND.name, shortName: DEMO_SQUADS.IND.shortName, flag: DEMO_SQUADS.IND.flag },
+    teamB: { name: DEMO_SQUADS.AUS.name, shortName: DEMO_SQUADS.AUS.shortName, flag: DEMO_SQUADS.AUS.flag },
+    competition: 'Krikbuzz Live Demo Cup',
+    venue: 'Krikbuzz Demo Arena',
+  },
+  'demo-2': {
+    matchId: 'demo-2',
+    title: 'England vs South Africa — Live T20',
+    teamA: { name: DEMO_SQUADS.ENG.name, shortName: DEMO_SQUADS.ENG.shortName, flag: DEMO_SQUADS.ENG.flag },
+    teamB: { name: DEMO_SQUADS.SA.name, shortName: DEMO_SQUADS.SA.shortName, flag: DEMO_SQUADS.SA.flag },
+    competition: 'Krikbuzz Champions Trophy',
+    venue: 'Wanderers Live Ground',
+  },
+};
+
+export async function ensureDemoMatch(targetId = 'demo') {
+  const normalizedId = String(targetId || 'demo').toLowerCase();
+  const preset = MATCH_PRESETS[normalizedId] || MATCH_PRESETS.demo;
+  let match = await Match.findOne({ matchId: preset.matchId });
   if (!match) {
     match = await Match.create({
-      matchId: 'demo',
-      title: 'India vs Australia — Live Demo T20',
-      teamA: { name: DEMO_SQUADS.IND.name, shortName: DEMO_SQUADS.IND.shortName, flag: DEMO_SQUADS.IND.flag },
-      teamB: { name: DEMO_SQUADS.AUS.name, shortName: DEMO_SQUADS.AUS.shortName, flag: DEMO_SQUADS.AUS.flag },
+      matchId: preset.matchId,
+      title: preset.title,
+      teamA: preset.teamA,
+      teamB: preset.teamB,
       format: 'T20',
       oversLimit: 20,
       gender: 'men',
       level: 'international',
-      competition: 'Krikbuzz Live Demo Cup',
+      competition: preset.competition,
       season: '2026',
-      venue: 'Krikbuzz Demo Arena',
+      venue: preset.venue,
       status: 'live',
       isDemo: true,
       isSampleData: true,
@@ -61,9 +82,9 @@ export async function ensureDemoMatch() {
       innings: 1,
       phase: 'playing',
       target: null,
-      statusText: 'India won the toss and elected to bat first',
+      statusText: `${preset.teamA.name} won the toss and elected to bat first`,
       simulatorEnabled: true,
-      scores: [createInitialInningsScore(1, 'IND', 'AUS')],
+      scores: [createInitialInningsScore(1, preset.teamA.shortName, preset.teamB.shortName)],
       batterIndex: 0,
       nonStrikerIndex: 1,
       nextBatterIndex: 2,
@@ -71,7 +92,7 @@ export async function ensureDemoMatch() {
     });
   } else {
     // On server restart, make sure currentSeq is at least the highest persisted ball seq
-    const latestBall = await Ball.findOne({ matchId: 'demo' }).sort({ seq: -1 }).lean();
+    const latestBall = await Ball.findOne({ matchId: preset.matchId }).sort({ seq: -1 }).lean();
     if (latestBall && latestBall.seq > match.currentSeq) {
       match.currentSeq = latestBall.seq;
       await match.save();

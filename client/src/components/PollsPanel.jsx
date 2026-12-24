@@ -4,17 +4,19 @@ import { BarChart3, Clock, Lock } from 'lucide-react';
 function formatCountdown(closesAt, nowMs) {
   const diff = Math.max(0, new Date(closesAt).getTime() - nowMs);
   if (diff <= 0) return 'Closed';
-  const secs = Math.floor(diff / 1000);
-  const m = Math.floor(secs / 60);
-  const s = secs % 60;
-  return `${m}:${String(s).padStart(2, '0')} left`;
+  const totalMins = Math.floor(diff / 60000);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours >= 1) return `${hours}h ${mins}m left`;
+  const secs = Math.floor((diff % 60000) / 1000);
+  return `${mins}m ${String(secs).padStart(2, '0')}s left`;
 }
 
 export function PollsPanel({ polls = [], user, onVote, onCreate }) {
   const [nowMs, setNowMs] = useState(Date.now());
   const [question, setQuestion] = useState('');
   const [optText, setOptText] = useState('India, Australia');
-  const [duration, setDuration] = useState(120);
+  const [durationHours, setDurationHours] = useState(3);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -30,7 +32,11 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
       .map((s) => s.trim())
       .filter(Boolean);
     try {
-      await onCreate?.({ question: question.trim(), options, durationSeconds: Number(duration) || 120 });
+      await onCreate?.({
+        question: question.trim(),
+        options,
+        durationHours: Number(durationHours) || 3,
+      });
       setQuestion('');
     } catch (err) {
       setError(err.message || 'Could not create poll');
@@ -65,7 +71,7 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
       {user?.role === 'admin' && onCreate && (
         <form onSubmit={handleCreate} className="mb-4 space-y-2 rounded-xl border border-kb-border bg-kb-surface p-3">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-kb-primary">
-            Admin: New Poll
+            Admin: New Poll (Duration in Hours)
           </p>
           <input
             type="text"
@@ -84,15 +90,18 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
               onChange={(e) => setOptText(e.target.value)}
               className="kb-input flex-1 py-1.5 text-xs"
             />
-            <input
-              type="number"
-              min={15}
-              max={3600}
-              value={duration}
-              onChange={(e) => setDuration(e.target.value)}
-              aria-label="Duration in seconds"
-              className="kb-input w-24 py-1.5 text-xs"
-            />
+            <select
+              value={durationHours}
+              onChange={(e) => setDurationHours(Number(e.target.value))}
+              aria-label="Duration in hours"
+              className="kb-input w-28 py-1.5 text-xs"
+            >
+              <option value={1}>1 hour</option>
+              <option value={3}>3 hours</option>
+              <option value={6}>6 hours</option>
+              <option value={12}>12 hours</option>
+              <option value={24}>24 hours</option>
+            </select>
             <button type="submit" className="kb-btn-primary px-3 py-1.5 text-xs">
               Create
             </button>
@@ -139,7 +148,7 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
                         onClick={() => handleVote(poll.id, opt.id)}
                         className={`relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs transition ${
                           chosen
-                            ? 'border-kb-primary text-kb-text font-semibold'
+                            ? 'border-kb-primary font-semibold text-kb-text'
                             : 'border-kb-border bg-kb-card text-kb-text hover:border-kb-primary'
                         } disabled:cursor-default`}
                       >

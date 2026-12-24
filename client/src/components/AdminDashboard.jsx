@@ -2,12 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   BarChart2,
-  Bot,
   Calendar,
-  FileText,
+  CloudRain,
   LogOut,
   MessageSquare,
-  Play,
   Settings,
   Shield,
   Trash2,
@@ -19,27 +17,23 @@ import { api } from '../services/api.js';
 import { PollsPanel } from './PollsPanel.jsx';
 import { KrikbuzzLogo } from './KrikbuzzLogo.jsx';
 
+// Simplified 11-section Admin Sidebar (NO simulation controls)
 const ADMIN_NAV = [
-  { id: 'overview', label: 'Dashboard', icon: Activity },
-  { id: 'matches', label: 'Matches', icon: Calendar },
-  { id: 'sim', label: 'Live Match Control', icon: Play },
+  { id: 'overview', label: 'Dashboard Overview', icon: Activity },
+  { id: 'matches', label: 'Match Management', icon: Calendar },
   { id: 'teams_players', label: 'Teams & Players', icon: Users },
-  { id: 'tournaments', label: 'Tournaments', icon: Trophy },
-  { id: 'users', label: 'User Management', icon: Shield },
+  { id: 'tournaments', label: 'Tournament Management', icon: Trophy },
   { id: 'polls', label: 'Poll Management', icon: Vote },
+  { id: 'users', label: 'User Management', icon: Shield },
   { id: 'chat', label: 'Chat Moderation', icon: MessageSquare },
-  { id: 'ai', label: 'AI & Content', icon: Bot },
+  { id: 'dls', label: 'DLS Calculator', icon: CloudRain },
   { id: 'reports', label: 'Reports & Analytics', icon: BarChart2 },
-  { id: 'logs', label: 'Activity Logs', icon: FileText },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export function AdminDashboard({
-  demoMatch,
   polls,
   user,
-  onSimulate,
-  simulating,
   onCreatePoll,
   onVotePoll,
   onLogout,
@@ -53,20 +47,34 @@ export function AdminDashboard({
   const [usersList, setUsersList] = useState([]);
   const [userSearch, setUserSearch] = useState('');
   const [chatList, setChatList] = useState([]);
-  const [aiStatus, setAiStatus] = useState(null);
   const [reports, setReports] = useState(null);
-  const [logs, setLogs] = useState([]);
   const [settings, setSettings] = useState(null);
-  const [speedMs, setSpeedMs] = useState(demoMatch?.simulationSpeedMs || 2500);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Quick create states
-  const [newMatch, setNewMatch] = useState({ teamAName: '', teamAShort: '', teamBName: '', teamBShort: '', format: 'T20', venue: '' });
+  // Create / Edit states
+  const [newMatch, setNewMatch] = useState({ teamAName: '', teamAShort: '', teamBName: '', teamBShort: '', format: 'T20', venue: '', competition: '' });
+  const [selectedMatchDetails, setSelectedMatchDetails] = useState(null);
   const [newTeam, setNewTeam] = useState({ name: '', shortName: '', description: '' });
   const [newPlayer, setNewPlayer] = useState({ name: '', teamSlug: 'ind', role: 'batter' });
   const [newTournament, setNewTournament] = useState({ name: '', season: '2026', format: 'T20' });
   const [blockedWordsText, setBlockedWordsText] = useState('');
+
+  // DLS Calculator state
+  const [dlsForm, setDlsForm] = useState({
+    team1: 'India',
+    team2: 'Australia',
+    format: 'T20',
+    totalOvers: 20,
+    firstInningsScore: 180,
+    currentTeam2Score: 90,
+    oversCompleted: 10,
+    wicketsLost: 2,
+    oversRemaining: 10,
+    resourceTeam1Pct: 100,
+    resourceTeam2Pct: 56.6,
+  });
+  const [dlsResult, setDlsResult] = useState(null);
 
   async function refreshTab(target = tab) {
     setError('');
@@ -89,13 +97,8 @@ export function AdminDashboard({
       } else if (target === 'chat') {
         const res = await api.adminChat();
         setChatList(res.messages || []);
-      } else if (target === 'ai') {
-        setAiStatus(await api.adminAiStatus());
       } else if (target === 'reports') {
         setReports(await api.adminReports());
-      } else if (target === 'logs') {
-        const res = await api.adminLogs();
-        setLogs(res.logs || []);
       } else if (target === 'settings') {
         const res = await api.adminSettings();
         setSettings(res.settings || null);
@@ -119,8 +122,18 @@ export function AdminDashboard({
     e.preventDefault();
     try {
       await api.adminCreateMatch(newMatch);
-      setNewMatch({ teamAName: '', teamAShort: '', teamBName: '', teamBShort: '', format: 'T20', venue: '' });
+      setNewMatch({ teamAName: '', teamAShort: '', teamBName: '', teamBShort: '', format: 'T20', venue: '', competition: '' });
       flash('Match created');
+      refreshTab('matches');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleUpdateMatchStatus(id, status) {
+    try {
+      await api.adminUpdateMatch(id, { status });
+      flash(`Match status updated to ${status}`);
       refreshTab('matches');
     } catch (err) {
       setError(err.message);
@@ -194,6 +207,17 @@ export function AdminDashboard({
     }
   }
 
+  async function handleCalculateDls(e) {
+    e.preventDefault();
+    setError('');
+    try {
+      const res = await api.adminDls(dlsForm);
+      setDlsResult(res);
+    } catch (err) {
+      setError(err.message || 'DLS calculation failed');
+    }
+  }
+
   async function handleSaveSettings(e) {
     e.preventDefault();
     try {
@@ -202,7 +226,6 @@ export function AdminDashboard({
         platformName: settings?.platformName || 'Krikbuzz Live',
         notificationsEnabled: Boolean(settings?.notificationsEnabled),
         aiModerationEnabled: Boolean(settings?.aiModerationEnabled),
-        defaultSimulationSpeedMs: Number(settings?.defaultSimulationSpeedMs) || 2500,
         blockedWords,
       });
       setSettings(res.settings);
@@ -214,7 +237,7 @@ export function AdminDashboard({
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
-      {/* Admin Left Sidebar */}
+      {/* Simplified 11-Section Admin Sidebar */}
       <aside className="kb-card h-fit p-4 lg:col-span-3">
         <div className="mb-4 border-b border-kb-border pb-3">
           <KrikbuzzLogo compact />
@@ -254,7 +277,7 @@ export function AdminDashboard({
         </nav>
       </aside>
 
-      {/* Admin Main Content */}
+      {/* Main Content */}
       <div className="space-y-5 lg:col-span-9">
         {error && (
           <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-kb-danger">
@@ -267,7 +290,7 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* OVERVIEW */}
+        {/* 1. DASHBOARD OVERVIEW */}
         {tab === 'overview' && (
           <div className="space-y-5">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -276,8 +299,6 @@ export function AdminDashboard({
                 { label: 'Total Matches', val: overview?.stats?.matches ?? 0 },
                 { label: 'Live / Upcoming / Done', val: `${overview?.stats?.liveMatches ?? 0} / ${overview?.stats?.upcomingMatches ?? 0} / ${overview?.stats?.completedMatches ?? 0}` },
                 { label: 'Teams & Players', val: `${overview?.stats?.teams ?? 0} / ${overview?.stats?.players ?? 0}` },
-                { label: 'Total Predictions', val: overview?.stats?.totalPredictions ?? 0 },
-                { label: 'Pending Predictions', val: overview?.stats?.pendingPredictions ?? 0 },
                 { label: 'Active Polls', val: overview?.stats?.activePolls ?? 0 },
               ].map((s) => (
                 <div key={s.label} className="kb-card p-4">
@@ -300,9 +321,9 @@ export function AdminDashboard({
                 </ul>
               </div>
               <div className="kb-card p-4 text-xs">
-                <h2 className="mb-2 font-bold text-kb-text">Recent Admin Activity</h2>
+                <h2 className="mb-2 font-bold text-kb-text">Recent Platform Activity</h2>
                 <ul className="space-y-1.5">
-                  {(overview?.recentLogs || []).slice(0, 5).map((l) => (
+                  {(overview?.recentLogs || []).slice(0, 6).map((l) => (
                     <li key={l.id} className="rounded-lg bg-kb-surface px-3 py-1.5">
                       <strong>{l.adminName}</strong> · {l.action} ({l.entity})
                     </li>
@@ -313,7 +334,7 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* MATCHES CRUD */}
+        {/* 2. MATCH MANAGEMENT (No simulation controls) */}
         {tab === 'matches' && (
           <div className="space-y-5">
             <form onSubmit={handleCreateMatch} className="kb-card p-5 space-y-3">
@@ -324,6 +345,7 @@ export function AdminDashboard({
                 <input required placeholder="Team B Name (e.g. England)" value={newMatch.teamBName} onChange={(e) => setNewMatch({ ...newMatch, teamBName: e.target.value })} className="kb-input text-xs" />
                 <input required placeholder="Team B Short (e.g. ENG)" value={newMatch.teamBShort} onChange={(e) => setNewMatch({ ...newMatch, teamBShort: e.target.value })} className="kb-input text-xs" />
                 <input placeholder="Venue" value={newMatch.venue} onChange={(e) => setNewMatch({ ...newMatch, venue: e.target.value })} className="kb-input text-xs" />
+                <input placeholder="Tournament / Competition" value={newMatch.competition} onChange={(e) => setNewMatch({ ...newMatch, competition: e.target.value })} className="kb-input text-xs" />
                 <select value={newMatch.format} onChange={(e) => setNewMatch({ ...newMatch, format: e.target.value })} className="kb-input text-xs">
                   <option value="T20">T20</option>
                   <option value="ODI">ODI</option>
@@ -333,62 +355,51 @@ export function AdminDashboard({
               <button type="submit" className="kb-btn-primary text-xs">Create Match</button>
             </form>
 
+            {selectedMatchDetails && (
+              <div className="kb-card p-5 text-xs space-y-2">
+                <div className="flex justify-between">
+                  <h3 className="font-bold text-kb-text">{selectedMatchDetails.title}</h3>
+                  <button type="button" onClick={() => setSelectedMatchDetails(null)} className="text-kb-muted hover:text-kb-text">Close</button>
+                </div>
+                <p className="text-kb-muted">{selectedMatchDetails.competition} · {selectedMatchDetails.venue} · {selectedMatchDetails.statusText}</p>
+              </div>
+            )}
+
             <div className="kb-card p-5 space-y-2 text-xs">
-              <h2 className="font-bold text-kb-text">All Database Matches</h2>
+              <h2 className="font-bold text-kb-text">All Matches ({matchesList.length})</h2>
               {matchesList.map((m) => (
                 <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kb-border bg-kb-surface px-3 py-2">
                   <div>
                     <p className="font-bold text-kb-text">{m.title} ({m.format})</p>
                     <p className="text-kb-muted">{m.status} · {m.venue}</p>
                   </div>
-                  {m.id !== 'demo' && (
-                    <button type="button" onClick={() => handleDeleteMatch(m.id)} className="text-kb-danger hover:underline">
-                      Delete
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => setSelectedMatchDetails(m)} className="kb-btn-secondary px-2 py-1 text-[11px]">
+                      Details
                     </button>
-                  )}
+                    <select
+                      aria-label={`Status for ${m.title}`}
+                      value={m.status}
+                      onChange={(e) => handleUpdateMatchStatus(m.id, e.target.value)}
+                      className="kb-input w-auto py-1 text-[11px]"
+                    >
+                      <option value="upcoming">Upcoming</option>
+                      <option value="live">Live</option>
+                      <option value="completed">Completed</option>
+                    </select>
+                    {!m.isDemo && (
+                      <button type="button" onClick={() => handleDeleteMatch(m.id)} className="text-kb-danger hover:underline">
+                        Delete
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* LIVE MATCH CONTROL */}
-        {tab === 'sim' && (
-          <section className="kb-card p-5 space-y-4">
-            <h2 className="text-base font-bold text-kb-text">Live Match Control — {demoMatch?.title}</h2>
-            <p className="text-xs text-kb-muted">
-              Status: <strong>{demoMatch?.simulatorEnabled ? 'RUNNING' : 'PAUSED/STOPPED'}</strong> ·
-              Innings {demoMatch?.innings} · Seq #{demoMatch?.currentSeq ?? 0} · Cycle #{demoMatch?.cycleId ?? 1}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={simulating} onClick={() => onSimulate('start')} className="kb-btn-primary text-xs">Start / Resume</button>
-              <button type="button" disabled={simulating} onClick={() => onSimulate('pause')} className="kb-btn-secondary text-xs">Pause</button>
-              <button type="button" disabled={simulating} onClick={() => onSimulate('stop')} className="kb-btn-secondary text-xs">Stop</button>
-              <button type="button" disabled={simulating} onClick={() => onSimulate('step')} className="kb-btn-accent text-xs">Step +1 Ball</button>
-              <button type="button" disabled={simulating} onClick={() => onSimulate('switch_innings')} className="kb-btn-secondary text-xs">Switch Innings</button>
-              <button type="button" disabled={simulating} onClick={() => onSimulate('complete')} className="kb-btn-secondary text-xs">Complete Match</button>
-              <button type="button" disabled={simulating} onClick={() => onSimulate('restart')} className="kb-btn-secondary text-xs">Restart New Cycle</button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
-              <label htmlFor="sim-speed" className="font-semibold text-kb-text">Simulation Speed (ms):</label>
-              <input
-                id="sim-speed"
-                type="number"
-                min={500}
-                max={10000}
-                step={250}
-                value={speedMs}
-                onChange={(e) => setSpeedMs(e.target.value)}
-                className="kb-input w-28 py-1 text-xs"
-              />
-              <button type="button" onClick={() => onSimulate('speed', { speedMs: Number(speedMs) })} className="kb-btn-secondary py-1 text-xs">
-                Apply Speed
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* TEAMS & PLAYERS CRUD */}
+        {/* 3. TEAMS & PLAYERS */}
         {tab === 'teams_players' && (
           <div className="grid gap-5 md:grid-cols-2">
             <div className="kb-card p-5 space-y-3 text-xs">
@@ -437,7 +448,7 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* TOURNAMENTS */}
+        {/* 4. TOURNAMENTS */}
         {tab === 'tournaments' && (
           <div className="kb-card p-5 space-y-4 text-xs">
             <h2 className="text-sm font-bold text-kb-text">Tournament Management</h2>
@@ -457,7 +468,28 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* USER MANAGEMENT */}
+        {/* 5. POLL MANAGEMENT (Hours-based) */}
+        {tab === 'polls' && (
+          <div className="space-y-4">
+            <PollsPanel polls={polls} user={user} onVote={onVotePoll} onCreate={onCreatePoll} />
+            {polls.length > 0 && (
+              <div className="kb-card p-4 space-y-2 text-xs">
+                <p className="font-bold text-kb-text">Manage Existing Polls</p>
+                {polls.map((p) => (
+                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-kb-surface px-3 py-2">
+                    <span>{p.question} ({p.closed ? 'Closed' : 'Open'})</span>
+                    <div className="flex gap-2">
+                      {!p.closed && <button type="button" onClick={() => api.adminClosePoll(p.id).then(() => flash('Poll closed'))} className="text-kb-accent">Close</button>}
+                      <button type="button" onClick={() => api.adminDeletePoll(p.id).then(() => flash('Poll deleted'))} className="text-kb-danger">Delete</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 6. USER MANAGEMENT */}
         {tab === 'users' && (
           <section className="kb-card p-5 space-y-3 overflow-x-auto text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -499,28 +531,7 @@ export function AdminDashboard({
           </section>
         )}
 
-        {/* POLLS */}
-        {tab === 'polls' && (
-          <div className="space-y-4">
-            <PollsPanel polls={polls} user={user} onVote={onVotePoll} onCreate={onCreatePoll} />
-            {polls.length > 0 && (
-              <div className="kb-card p-4 space-y-2 text-xs">
-                <p className="font-bold text-kb-text">Manage Existing Polls</p>
-                {polls.map((p) => (
-                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-kb-surface px-3 py-2">
-                    <span>{p.question} ({p.closed ? 'Closed' : 'Open'})</span>
-                    <div className="flex gap-2">
-                      {!p.closed && <button type="button" onClick={() => api.adminClosePoll(p.id).then(() => flash('Poll closed'))} className="text-kb-accent">Close</button>}
-                      <button type="button" onClick={() => api.adminDeletePoll(p.id).then(() => flash('Poll deleted'))} className="text-kb-danger">Delete</button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* CHAT MODERATION */}
+        {/* 7. CHAT MODERATION */}
         {tab === 'chat' && (
           <section className="kb-card p-5 space-y-3 text-xs">
             <h2 className="text-sm font-bold text-kb-text">Chat Moderation</h2>
@@ -544,16 +555,72 @@ export function AdminDashboard({
           </section>
         )}
 
-        {/* AI & CONTENT */}
-        {tab === 'ai' && (
-          <section className="kb-card p-5 text-xs space-y-2">
-            <h2 className="text-sm font-bold text-kb-text">AI & Content Management</h2>
-            <p>Active Provider: <strong>{aiStatus?.provider || 'gemini'}</strong></p>
-            <p className="text-kb-muted">Configured: {aiStatus?.configured ? 'Yes (server key active)' : 'No (using deterministic fallback)'}</p>
+        {/* 8. DLS CALCULATOR */}
+        {tab === 'dls' && (
+          <section className="kb-card p-5 space-y-4 text-xs">
+            <div>
+              <h2 className="text-sm font-bold text-kb-text">DLS Calculator (ICC Standard Edition)</h2>
+              <p className="mt-1 text-kb-muted">
+                Uses official ICC Standard Edition equations (G50 = 245) with legitimate resource percentages (R1 & R2) from the ICC table. Read-only — does not modify actual match scores.
+              </p>
+            </div>
+            <form onSubmit={handleCalculateDls} className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-kb-muted">Team 1 (Batting 1st)</label>
+                <input value={dlsForm.team1} onChange={(e) => setDlsForm({ ...dlsForm, team1: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">Team 2 (Chasing)</label>
+                <input value={dlsForm.team2} onChange={(e) => setDlsForm({ ...dlsForm, team2: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">Format</label>
+                <select value={dlsForm.format} onChange={(e) => setDlsForm({ ...dlsForm, format: e.target.value })} className="kb-input py-1.5 text-xs">
+                  <option value="T20">T20</option>
+                  <option value="ODI">ODI</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">1st Innings Score</label>
+                <input type="number" min={0} required value={dlsForm.firstInningsScore} onChange={(e) => setDlsForm({ ...dlsForm, firstInningsScore: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">Current Team 2 Score</label>
+                <input type="number" min={0} required value={dlsForm.currentTeam2Score} onChange={(e) => setDlsForm({ ...dlsForm, currentTeam2Score: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">Wickets Lost</label>
+                <input type="number" min={0} max={9} value={dlsForm.wicketsLost} onChange={(e) => setDlsForm({ ...dlsForm, wicketsLost: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">Team 1 Resource R1 (%)</label>
+                <input type="number" step="0.1" min="0.1" max="100" required value={dlsForm.resourceTeam1Pct} onChange={(e) => setDlsForm({ ...dlsForm, resourceTeam1Pct: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-kb-muted">Team 2 Resource R2 (%)</label>
+                <input type="number" step="0.1" min="0.1" max="100" required value={dlsForm.resourceTeam2Pct} onChange={(e) => setDlsForm({ ...dlsForm, resourceTeam2Pct: e.target.value })} className="kb-input py-1.5 text-xs" />
+              </div>
+              <div className="flex items-end">
+                <button type="submit" className="kb-btn-primary w-full py-1.5 text-xs">Calculate DLS</button>
+              </div>
+            </form>
+
+            {dlsResult && (
+              <div className="rounded-xl border border-kb-primary/40 bg-kb-secondary p-4 space-y-2">
+                <p className="font-bold text-kb-text">{dlsResult.method}</p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg bg-kb-card p-2.5"><span className="text-kb-muted block">Par Score</span><strong className="text-lg text-kb-text">{dlsResult.parScore}</strong></div>
+                  <div className="rounded-lg bg-kb-card p-2.5"><span className="text-kb-muted block">Revised Target</span><strong className="text-lg text-kb-primary">{dlsResult.revisedTarget}</strong></div>
+                  <div className="rounded-lg bg-kb-card p-2.5"><span className="text-kb-muted block">Required Runs</span><strong className="text-lg text-kb-accent">{dlsResult.requiredRuns}</strong></div>
+                </div>
+                <p className="text-kb-text">{dlsResult.calculationDetails}</p>
+                <p className="text-[11px] text-kb-muted">{dlsResult.note}</p>
+              </div>
+            )}
           </section>
         )}
 
-        {/* REPORTS & ANALYTICS */}
+        {/* 9. REPORTS & ANALYTICS */}
         {tab === 'reports' && (
           <section className="kb-card p-5 space-y-3 text-xs">
             <h2 className="text-sm font-bold text-kb-text">Platform Reports & Engagement</h2>
@@ -565,25 +632,7 @@ export function AdminDashboard({
           </section>
         )}
 
-        {/* ACTIVITY LOGS */}
-        {tab === 'logs' && (
-          <section className="kb-card p-5 space-y-2 text-xs">
-            <h2 className="text-sm font-bold text-kb-text">Admin Activity Logs</h2>
-            {logs.length === 0 ? (
-              <p className="text-kb-muted">No admin actions logged yet.</p>
-            ) : (
-              <ul className="space-y-1.5">
-                {logs.map((l) => (
-                  <li key={l.id} className="rounded-lg bg-kb-surface px-3 py-2">
-                    <strong>{l.adminName}</strong> · {l.action} ({l.entity}) — {l.details}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {/* SETTINGS */}
+        {/* 10. SETTINGS */}
         {tab === 'settings' && settings && (
           <form onSubmit={handleSaveSettings} className="kb-card p-5 space-y-3 text-xs">
             <h2 className="text-sm font-bold text-kb-text">Platform & Moderation Settings</h2>

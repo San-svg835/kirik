@@ -60,13 +60,13 @@ export default function App() {
   const [installFeedback, setInstallFeedback] = useState('');
 
   const [health, setHealth] = useState({ state: 'loading', status: '' });
+  const [liveMatches, setLiveMatches] = useState([]);
+  const [selectedMatchId, setSelectedMatchId] = useState('demo');
   const [demoMatch, setDemoMatch] = useState(null);
-  const [secondPreview, setSecondPreview] = useState(null);
   const [matchLoading, setMatchLoading] = useState(true);
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
   const [wsStatus, setWsStatus] = useState('connecting');
-  const [simulating, setSimulating] = useState(false);
 
   const [predictions, setPredictions] = useState([]);
   const [predictionSummary, setPredictionSummary] = useState(null);
@@ -88,8 +88,14 @@ export default function App() {
   const [followTab, setFollowTab] = useState('teams');
   const [retryCount, setRetryCount] = useState(0);
   const [pinnedIds, setPinnedIds] = useState(['demo']);
-  const lastNotifiedSeqRef = useRef(0);
+  const wicketAlertsRef = useRef(wicketAlerts);
+  const lastNotifiedSeqByMatchRef = useRef(new Map());
   const simActiveRef = useRef(true);
+  const initialSeqThresholdRef = useRef(0);
+
+  useEffect(() => {
+    wicketAlertsRef.current = wicketAlerts;
+  }, [wicketAlerts]);
 
   // Capture PWA beforeinstallprompt so we can show an Install App button
   useEffect(() => {
@@ -142,26 +148,25 @@ export default function App() {
     };
   }, []);
 
-  // Load initial match snapshot + second preview, then stream live via native WebSocket
+  // Load live matches list + stream selectedMatchId via native WebSocket (NOT dependent on wicketAlerts!)
   useEffect(() => {
     let active = true;
     let socket = null;
+    setBalls([]);
 
     async function initRealtime() {
-      let targetMatchId = 'demo';
+      const targetMatchId = selectedMatchId || 'demo';
       if (active) setMatchLoading(true);
       try {
-        const [listRes, dirRes] = await Promise.all([
-          api.matches(),
-          api.directoryMatches({ status: 'upcoming' }).catch(() => ({ matches: [] })),
-        ]);
-        const demo = listRes.matches?.find((m) => m.id === 'demo') || listRes.matches?.[0] || null;
+        const listRes = await api.matches();
+        const all = listRes.matches || [];
+        const selected = all.find((m) => m.id === targetMatchId) || all[0] || null;
         if (!active) return;
-        setDemoMatch(demo);
-        simActiveRef.current = Boolean(demo?.simulatorEnabled && demo?.phase !== 'completed');
-        setSecondPreview(dirRes.matches?.[0] || null);
+        setLiveMatches(all);
+        setDemoMatch(selected);
+        initialSeqThresholdRef.current = selected?.currentSeq || 0;
+        simActiveRef.current = Boolean(selected?.simulatorEnabled && selected?.phase !== 'completed');
         setMatchError('');
-        if (demo) targetMatchId = demo.id;
       } catch (err) {
         if (active) setMatchError(err.message || 'Unable to load live match');
       } finally {
@@ -177,6 +182,7 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.matchId && msg.matchId !== targetMatchId) return;
           if (msg.type === 'sim_status') {
             simActiveRef.current = Boolean(msg.simulatorEnabled && msg.phase !== 'completed');
             setDemoMatch((prev) =>
@@ -241,23 +247,32 @@ export default function App() {
             return;
           }
           if (msg.type === 'ball') {
-            if (
+            // Asynchronous, match-specific, replay-safe wicket notification (never blocks ball processing)
+            const lastNotified = lastNotifiedSeqByMatchRef.current.get(targetMatchId) || 0;
+            const isFreshLiveWicket =
               msg.isWicket &&
+              msg.seq > initialSeqThresholdRef.current &&
+              msg.seq > lastNotified &&
               simActiveRef.current &&
-              msg.simulatorEnabled !== false &&
-              msg.seq > lastNotifiedSeqRef.current &&
-              typeof window !== 'undefined' &&
-              'Notification' in window &&
-              Notification.permission === 'granted' &&
-              wicketAlerts
-            ) {
-              lastNotifiedSeqRef.current = msg.seq;
-              try {
-                new Notification('WICKET! — Krikbuzz Live', {
-                  body: `${msg.bowler} dismisses ${msg.batter} (${msg.wicket?.kind || 'out'}) · ${msg.scoreboard?.runs}/${msg.scoreboard?.wickets}`,
-                });
-              } catch {
-                // ignore notification errors
+              msg.simulatorEnabled !== false;
+
+            if (isFreshLiveWicket) {
+              lastNotifiedSeqByMatchRef.current.set(targetMatchId, msg.seq);
+              if (
+                wicketAlertsRef.current &&
+                typeof window !== 'undefined' &&
+                'Notification' in window &&
+                Notification.permission === 'granted'
+              ) {
+                setTimeout(() => {
+                  try {
+                    new Notification(`WICKET! (${targetMatchId.toUpperCase()})`, {
+                      body: `${msg.bowler} dismisses ${msg.batter} (${msg.wicket?.kind || 'out'}) · ${msg.scoreboard?.runs}/${msg.scoreboard?.wickets}`,
+                    });
+                  } catch {
+                    // Never crash on notification failure
+                  }
+                }, 0);
               }
             }
             api.scorecard(targetMatchId).then((res) => { if (active) setScorecard(res.scorecard || null); }).catch(() => {});
@@ -299,21 +314,22 @@ export default function App() {
       active = false;
       socket?.close();
     };
-  }, [retryCount, wicketAlerts]);
+  }, [selectedMatchId, retryCount]);
 
-  // Load authenticated data
+  // Load match-specific data when selectedMatchId or user changes
   useEffect(() => {
     let active = true;
-    api.leaderboard('demo').then((res) => { if (active) setLeaderboard(res.leaderboard || []); }).catch(() => {});
-    api.predictionSummary('demo').then((res) => { if (active) setPredictionSummary(res.summary || null); }).catch(() => {});
-    api.chatHistory('demo').then((res) => { if (active) setChatMessages(res.messages || []); }).catch(() => {});
-    api.summaries('demo').then((res) => { if (active) setSummaries(res.summaries || []); }).catch(() => {});
-    api.polls('demo').then((res) => { if (active) setPolls(res.polls || []); }).catch(() => {});
-    api.scorecard('demo').then((res) => { if (active) setScorecard(res.scorecard || null); }).catch(() => {});
-    api.insights('demo').then((res) => { if (active) setInsights(res || null); }).catch(() => {});
+    const mid = selectedMatchId || 'demo';
+    api.leaderboard(mid).then((res) => { if (active) setLeaderboard(res.leaderboard || []); }).catch(() => {});
+    api.predictionSummary(mid).then((res) => { if (active) setPredictionSummary(res.summary || null); }).catch(() => {});
+    api.chatHistory(mid).then((res) => { if (active) setChatMessages(res.messages || []); }).catch(() => {});
+    api.summaries(mid).then((res) => { if (active) setSummaries(res.summaries || []); }).catch(() => {});
+    api.polls(mid).then((res) => { if (active) setPolls(res.polls || []); }).catch(() => {});
+    api.scorecard(mid).then((res) => { if (active) setScorecard(res.scorecard || null); }).catch(() => {});
+    api.insights(mid).then((res) => { if (active) setInsights(res || null); }).catch(() => {});
 
     if (user) {
-      api.myPredictions('demo').then((res) => {
+      api.myPredictions(mid).then((res) => {
         if (active) setPredictions(res.predictions || []);
       }).catch(() => {});
       api.following().then((res) => {
@@ -326,7 +342,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [selectedMatchId, user]);
 
   async function refreshFollowing() {
     if (!user) return;
@@ -357,7 +373,7 @@ export default function App() {
   }
 
   async function handleSendChat(text, extras = {}) {
-    const res = await api.sendChat('demo', text, extras);
+    const res = await api.sendChat(selectedMatchId, text, extras);
     if (res.message) {
       setChatMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message].slice(-100)
@@ -366,58 +382,38 @@ export default function App() {
   }
 
   async function handleReactChat(msgId, emoji) {
-    const res = await api.reactChat('demo', msgId, emoji);
+    const res = await api.reactChat(selectedMatchId, msgId, emoji);
     if (res.message) {
       setChatMessages((prev) => prev.map((m) => (m.id === res.message.id ? res.message : m)));
     }
   }
 
   async function handlePinChat(msgId, isPinned) {
-    const res = await api.pinChat('demo', msgId, isPinned);
+    const res = await api.pinChat(selectedMatchId, msgId, isPinned);
     if (res.message) {
       setChatMessages((prev) => prev.map((m) => (m.id === res.message.id ? res.message : m)));
     }
   }
 
   async function handleCreatePoll(payload) {
-    const res = await api.createPoll('demo', payload);
+    const res = await api.createPoll(selectedMatchId, payload);
     if (res.poll) {
       setPolls((prev) => (prev.some((p) => p.id === res.poll.id) ? prev : [res.poll, ...prev]));
     }
   }
 
   async function handleVotePoll(pollId, optionId) {
-    const res = await api.votePoll('demo', pollId, optionId);
+    const res = await api.votePoll(selectedMatchId, pollId, optionId);
     if (res.poll) {
       setPolls((prev) => prev.map((p) => (p.id === res.poll.id ? res.poll : p)));
     }
   }
 
   async function handlePredict(payload) {
-    const res = await api.predict('demo', payload);
+    const res = await api.predict(selectedMatchId, payload);
     if (res.prediction) {
       setPredictions((prev) => [res.prediction, ...prev]);
-      api.predictionSummary('demo').then((s) => setPredictionSummary(s.summary || null)).catch(() => {});
-    }
-  }
-
-  async function handleSimulate(action = 'step', extraBody = {}) {
-    setSimulating(true);
-    try {
-      const res = await api.simulate('demo', { action, ...extraBody });
-      if (res.match) {
-        setDemoMatch(res.match);
-        simActiveRef.current = Boolean(res.match.simulatorEnabled && res.match.phase !== 'completed');
-      }
-      if (res.ball) {
-        setBalls((prev) =>
-          prev.some((b) => b.seq === res.ball.seq) ? prev : [...prev, res.ball].slice(-80)
-        );
-      }
-    } catch (err) {
-      setMatchError(err.message || 'Simulation failed');
-    } finally {
-      setSimulating(false);
+      api.predictionSummary(selectedMatchId).then((s) => setPredictionSummary(s.summary || null)).catch(() => {});
     }
   }
 
@@ -471,11 +467,12 @@ export default function App() {
     </button>
   );
 
-  // PUBLIC LANDING PAGE (Strict Auth Gate: unauthenticated users only see Landing / Login / Signup)
+  // PUBLIC LANDING PAGE (Strict Auth Gate, global /app-bg.jpg background from body)
   if (!loading && !user) {
+    const previewList = liveMatches.slice(0, 2);
     return (
-      <div className="min-h-screen bg-kb-bg text-kb-text">
-        <header className="border-b border-kb-border bg-kb-card">
+      <div className="min-h-screen text-kb-text">
+        <header className="border-b border-kb-border bg-kb-card/95 backdrop-blur-sm">
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
             <KrikbuzzLogo />
 
@@ -500,24 +497,12 @@ export default function App() {
           </div>
         )}
 
-        {/* Cricket Stadium Banner Background behind Auth & Hero */}
-        <section
-          id="auth-section"
-          className="relative overflow-hidden border-b border-kb-border bg-cover bg-center"
-          style={{
-            backgroundImage:
-              theme === 'dark'
-                ? 'linear-gradient(rgba(17,19,21,0.78), rgba(17,19,21,0.92)), url(/cricket-banner.jpg)'
-                : 'linear-gradient(rgba(247,242,232,0.82), rgba(247,242,232,0.92)), url(/cricket-banner.jpg)',
-          }}
-        >
+        <section id="auth-section" className="border-b border-kb-border">
           <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-14">
-            {/* Left: Sign In / Sign Up */}
             <div className="lg:col-span-5">
               <AuthCard onSuccess={(u) => setActiveNav(u?.role === 'admin' ? 'admin' : 'home')} />
             </div>
 
-            {/* Right: Hero + 2 Live Match Previews */}
             <div className="space-y-5 lg:col-span-7" id="matches-preview">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-kb-border bg-kb-card px-3 py-1 text-xs font-bold text-kb-primary">
@@ -531,79 +516,47 @@ export default function App() {
                 </p>
               </div>
 
-              {/* Exactly TWO Match Previews */}
+              {/* Exactly TWO Current Live Match Previews */}
               <div className="grid gap-4 sm:grid-cols-2">
-                {/* Preview 1: Live Demo Match */}
-                <div className="kb-card p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-kb-muted">
-                      {demoMatch?.competition || 'Krikbuzz Live Demo Cup'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-kb-live px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                      LIVE
-                    </span>
+                {previewList.length === 0 ? (
+                  <div className="kb-card p-4 text-xs text-kb-muted sm:col-span-2">
+                    Connecting to live matches...
                   </div>
-                  {demoMatch ? (
-                    <>
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <TeamFlag code={demoMatch.teamA?.shortName} name={demoMatch.teamA?.name} size="sm" />
-                          <span className="font-bold text-kb-text">{demoMatch.teamA?.shortName}</span>
+                ) : (
+                  previewList.map((m) => {
+                    const mInn1 = m.scores?.find((s) => s.innings === 1);
+                    const mInn2 = m.scores?.find((s) => s.innings === 2);
+                    return (
+                      <div key={m.id} className="kb-card space-y-3 p-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-kb-muted">{m.competition}</span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-kb-live px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                            LIVE
+                          </span>
                         </div>
-                        <span className="font-extrabold text-kb-text">
-                          {inn1 ? `${inn1.runs}/${inn1.wickets} (${inn1.overs})` : '0/0'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <TeamFlag code={demoMatch.teamB?.shortName} name={demoMatch.teamB?.name} size="sm" />
-                          <span className="font-bold text-kb-text">{demoMatch.teamB?.shortName}</span>
+                        <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2">
+                            <TeamFlag code={m.teamA?.shortName} name={m.teamA?.name} size="sm" />
+                            <span className="font-bold text-kb-text">{m.teamA?.shortName}</span>
+                          </div>
+                          <span className="font-extrabold text-kb-text">
+                            {mInn1 ? `${mInn1.runs}/${mInn1.wickets} (${mInn1.overs})` : '0/0'}
+                          </span>
                         </div>
-                        <span className="font-semibold text-kb-muted">
-                          {inn2 ? `${inn2.runs}/${inn2.wickets} (${inn2.overs})` : 'Yet to bat'}
-                        </span>
+                        <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2">
+                            <TeamFlag code={m.teamB?.shortName} name={m.teamB?.name} size="sm" />
+                            <span className="font-bold text-kb-text">{m.teamB?.shortName}</span>
+                          </div>
+                          <span className="font-semibold text-kb-muted">
+                            {mInn2 ? `${mInn2.runs}/${mInn2.wickets} (${mInn2.overs})` : 'Yet to bat'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-kb-accent">{m.statusText}</p>
                       </div>
-                      <p className="text-[11px] font-semibold text-kb-accent">{demoMatch.statusText}</p>
-                    </>
-                  ) : (
-                    <p className="text-xs text-kb-muted">Connecting to live match...</p>
-                  )}
-                </div>
-
-                {/* Preview 2: Second Match Preview */}
-                <div className="kb-card p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-kb-muted">
-                      {secondPreview?.competition || 'Sample World Series 2026'}
-                    </span>
-                    <span className="rounded-full border border-kb-border bg-kb-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-kb-text">
-                      {secondPreview?.status || 'Upcoming'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <TeamFlag code={secondPreview?.teamA || 'IND'} size="sm" />
-                      <span className="font-bold text-kb-text">
-                        {(secondPreview?.teamA || 'IND').toUpperCase()}
-                      </span>
-                    </div>
-                    <span className="text-kb-muted">{secondPreview?.format || 'T20'}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <TeamFlag code={secondPreview?.teamB || 'AUS'} size="sm" />
-                      <span className="font-bold text-kb-text">
-                        {(secondPreview?.teamB || 'AUS').toUpperCase()}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-kb-muted">
-                      {secondPreview?.date ? new Date(secondPreview.date).toLocaleDateString() : 'Scheduled'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] font-medium text-kb-muted">
-                    Sign in to view full match centre & predictions
-                  </p>
-                </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>
@@ -717,7 +670,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex min-h-screen bg-kb-bg text-kb-text">
+    <div className="flex min-h-screen text-kb-text">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-xl focus:bg-kb-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-kb-primary-fg"
@@ -822,81 +775,87 @@ export default function App() {
             </div>
           )}
 
-          {/* HOME PAGE with Top Cricket Banner */}
+          {/* HOME PAGE */}
           {activeNav === 'home' && (
             <div className="space-y-6">
-              {/* Top Cricket Banner */}
-              <section
-                className="relative overflow-hidden rounded-2xl border border-kb-border bg-cover bg-center p-6 sm:p-8"
-                style={{
-                  backgroundImage:
-                    theme === 'dark'
-                      ? 'linear-gradient(90deg, rgba(17,19,21,0.88), rgba(17,19,21,0.55)), url(/cricket-banner.jpg)'
-                      : 'linear-gradient(90deg, rgba(22,75,53,0.90), rgba(22,75,53,0.55)), url(/cricket-banner.jpg)',
-                }}
-              >
-                <div className="max-w-xl text-white">
-                  <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+              <section className="kb-card p-6 sm:p-8">
+                <div className="max-w-xl">
+                  <p className="text-xs font-bold uppercase tracking-wider text-kb-accent">
                     Welcome back, {user?.name}
                   </p>
-                  <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
+                  <h1 className="mt-1 text-2xl font-extrabold text-kb-text sm:text-3xl">
                     Krikbuzz Live Match Centre
                   </h1>
-                  <p className="mt-1.5 text-xs sm:text-sm text-white/90">
-                    Follow live ball-by-ball action, lock over predictions, and explore team & player analytics.
+                  <p className="mt-1.5 text-xs sm:text-sm text-kb-muted">
+                    Follow simultaneous live ball-by-ball action, lock over predictions, and explore team &amp; player analytics.
                   </p>
                 </div>
               </section>
 
               <div className="grid gap-6 lg:grid-cols-12">
                 <div className="space-y-4 lg:col-span-8">
-                  <h2 className="text-lg font-extrabold text-kb-text">Live & Featured Matches</h2>
+                  <h2 className="text-lg font-extrabold text-kb-text">Live &amp; Featured Matches</h2>
                   {matchLoading ? (
                     <div className="kb-card animate-pulse space-y-3 p-6" aria-busy="true">
                       <div className="h-5 w-40 rounded bg-kb-surface" />
                       <div className="h-20 rounded-xl bg-kb-surface" />
                     </div>
-                  ) : demoMatch ? (
-                    <div className="kb-card p-5 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-kb-live px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
-                          LIVE
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => togglePinMatch(demoMatch.id)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                            pinnedIds.includes(demoMatch.id)
-                              ? 'border-kb-accent bg-kb-accent text-kb-accent-fg'
-                              : 'border-kb-border bg-kb-surface text-kb-muted'
-                          }`}
-                        >
-                          <Pin className="h-3 w-3" aria-hidden="true" />
-                          {pinnedIds.includes(demoMatch.id) ? 'Pinned' : 'Pin Match'}
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="space-y-1.5">
-                          <p className="text-xs text-kb-muted">{demoMatch.competition} · {demoMatch.venue}</p>
-                          <p className="text-lg font-bold text-kb-text">{demoMatch.title}</p>
-                          <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-kb-primary">
-                            <span className="inline-flex items-center gap-1.5">
-                              <TeamFlag code={demoMatch.teamA?.shortName} size="sm" />
-                              {demoMatch.teamA?.shortName} {inn1 ? `${inn1.runs}/${inn1.wickets} (${inn1.overs})` : '0/0'}
-                            </span>
-                            {inn2 && (
-                              <span className="inline-flex items-center gap-1.5">
-                                <TeamFlag code={demoMatch.teamB?.shortName} size="sm" />
-                                {demoMatch.teamB?.shortName} {inn2.runs}/{inn2.wickets} ({inn2.overs})
+                  ) : liveMatches.length > 0 ? (
+                    <div className="space-y-4">
+                      {liveMatches.map((m) => {
+                        const mInn1 = m.innings?.[0];
+                        const mInn2 = m.innings?.[1];
+                        return (
+                          <div key={m.id} className="kb-card p-5 space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-kb-live px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
+                                {m.status || 'LIVE'}
                               </span>
-                            )}
+                              <button
+                                type="button"
+                                onClick={() => togglePinMatch(m.id)}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                                  pinnedIds.includes(m.id)
+                                    ? 'border-kb-accent bg-kb-accent text-kb-accent-fg'
+                                    : 'border-kb-border bg-kb-surface text-kb-muted'
+                                }`}
+                              >
+                                <Pin className="h-3 w-3" aria-hidden="true" />
+                                {pinnedIds.includes(m.id) ? 'Pinned' : 'Pin Match'}
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-4">
+                              <div className="space-y-1.5">
+                                <p className="text-xs text-kb-muted">{m.competition} · {m.venue}</p>
+                                <p className="text-lg font-bold text-kb-text">{m.title}</p>
+                                <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-kb-primary">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <TeamFlag code={m.teamA?.shortName} size="sm" />
+                                    {m.teamA?.shortName} {mInn1 ? `${mInn1.runs}/${mInn1.wickets} (${mInn1.overs})` : '0/0'}
+                                  </span>
+                                  {mInn2 && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <TeamFlag code={m.teamB?.shortName} size="sm" />
+                                      {m.teamB?.shortName} {mInn2.runs}/{mInn2.wickets} ({mInn2.overs})
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs font-semibold text-kb-accent">{m.statusText}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedMatchId(m.id);
+                                  setActiveNav('live');
+                                }}
+                                className="kb-btn-primary text-xs"
+                              >
+                                View Match →
+                              </button>
+                            </div>
                           </div>
-                          <p className="text-xs font-semibold text-kb-accent">{demoMatch.statusText}</p>
-                        </div>
-                        <button type="button" onClick={() => setActiveNav('live')} className="kb-btn-primary text-xs">
-                          View Match →
-                        </button>
-                      </div>
+                        );
+                      })}
                     </div>
                   ) : null}
 
@@ -955,18 +914,36 @@ export default function App() {
             </div>
           )}
 
-          {/* LIVE MATCH PAGE */}
+          {/* LIVE MATCH PAGE with Independent Match Switcher */}
           {activeNav === 'live' && (
-            <LiveMatchCard
-              match={demoMatch}
-              balls={balls}
-              scorecard={scorecard}
-              summaries={summaries}
-              insights={insights}
-              isAdmin={user?.role === 'admin'}
-              onSimulate={handleSimulate}
-              simulating={simulating}
-            />
+            <div className="space-y-4">
+              {liveMatches.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-kb-muted">Switch Live Match:</span>
+                  {liveMatches.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedMatchId(m.id)}
+                      className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                        selectedMatchId === m.id
+                          ? 'bg-kb-primary text-kb-primary-fg'
+                          : 'border border-kb-border bg-kb-card text-kb-text hover:border-kb-primary'
+                      }`}
+                    >
+                      {m.teamA?.shortName} vs {m.teamB?.shortName}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <LiveMatchCard
+                match={demoMatch}
+                balls={balls}
+                scorecard={scorecard}
+                summaries={summaries}
+                insights={insights}
+              />
+            </div>
           )}
 
           {/* PREDICTIONS PAGE */}
@@ -1162,14 +1139,11 @@ export default function App() {
             </div>
           )}
 
-          {/* ADMIN DASHBOARD */}
+          {/* ADMIN DASHBOARD (No simulation controls) */}
           {activeNav === 'admin' && user?.role === 'admin' && (
             <AdminDashboard
-              demoMatch={demoMatch}
               polls={polls}
               user={user}
-              onSimulate={handleSimulate}
-              simulating={simulating}
               onCreatePoll={handleCreatePoll}
               onVotePoll={handleVotePoll}
               onLogout={logout}

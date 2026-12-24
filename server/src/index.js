@@ -23,16 +23,23 @@ async function start() {
     console.log(`Redis pub/sub inactive (${redisStatus.reason}); running in single-instance mode`);
   }
 
-  // Ensure persistent demo match & directory records exist
-  const demo = await ensureDemoMatch();
+  // Ensure both simultaneous live demo matches & directory records exist
+  const demo1 = await ensureDemoMatch('demo');
+  const demo2 = await ensureDemoMatch('demo-2');
   await ensureDirectorySeeded();
   const simulatorEnabled = process.env.SIMULATOR_ENABLED !== 'false';
   const intervalMs = Number(process.env.SIMULATOR_INTERVAL_MS) || 2500;
-  if (simulatorEnabled && demo.simulatorEnabled) {
-    startSimulatorLoop('demo', intervalMs);
-    console.log(`Demo simulator resumed at seq=${demo.currentSeq}, cycleId=${demo.cycleId} (${intervalMs}ms/ball)`);
+  if (simulatorEnabled) {
+    if (demo1.simulatorEnabled) {
+      startSimulatorLoop('demo', demo1.simulationSpeedMs || intervalMs);
+      console.log(`Simulator [demo] resumed at seq=${demo1.currentSeq}, cycleId=${demo1.cycleId}`);
+    }
+    if (demo2.simulatorEnabled) {
+      startSimulatorLoop('demo-2', demo2.simulationSpeedMs || intervalMs);
+      console.log(`Simulator [demo-2] resumed at seq=${demo2.currentSeq}, cycleId=${demo2.cycleId}`);
+    }
   } else {
-    console.log(`Demo simulator disabled on this instance (SIMULATOR_ENABLED=${process.env.SIMULATOR_ENABLED})`);
+    console.log(`Demo simulators disabled on this instance (SIMULATOR_ENABLED=${process.env.SIMULATOR_ENABLED})`);
   }
 
   const app = createApp();

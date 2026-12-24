@@ -163,7 +163,9 @@ export const api = {
   // Admin Dashboard
   adminOverview: () => apiRequest('/api/admin/overview'),
   adminCreateMatch: (payload) => apiRequest('/api/admin/matches', { method: 'POST', body: JSON.stringify(payload) }),
+  adminUpdateMatch: (id, payload) => apiRequest(`/api/admin/matches/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   adminDeleteMatch: (id) => apiRequest(`/api/admin/matches/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminDls: (payload) => apiRequest('/api/admin/dls', { method: 'POST', body: JSON.stringify(payload) }),
   adminTeams: () => apiRequest('/api/admin/teams'),
   adminCreateTeam: (payload) => apiRequest('/api/admin/teams', { method: 'POST', body: JSON.stringify(payload) }),
   adminDeleteTeam: (id) => apiRequest(`/api/admin/teams/${encodeURIComponent(id)}`, { method: 'DELETE' }),

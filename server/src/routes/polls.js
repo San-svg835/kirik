@@ -33,13 +33,17 @@ router.get('/:id/polls', async (req, res, next) => {
   }
 });
 
-// POST /api/matches/:id/polls — admin creates a poll with durationSeconds
+// POST /api/matches/:id/polls — admin creates a poll with durationHours (1, 3, 6, 12, 24)
 router.post('/:id/polls', requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const matchId = String(req.params.id).toLowerCase();
     const question = String(req.body?.question || '').trim();
     const rawOptions = Array.isArray(req.body?.options) ? req.body.options : [];
-    const durationSeconds = Math.min(3600, Math.max(15, Number(req.body?.durationSeconds) || 120));
+    const durationHours = req.body?.durationHours !== undefined ? Number(req.body.durationHours) : null;
+    const durationMs =
+      durationHours !== null && Number.isFinite(durationHours)
+        ? Math.min(168, Math.max(1, durationHours)) * 3600 * 1000
+        : Math.min(86400, Math.max(15, Number(req.body?.durationSeconds) || 3600)) * 1000;
 
     if (!question) {
       return res.status(400).json({ error: 'Poll question is required' });
@@ -60,7 +64,7 @@ router.post('/:id/polls', requireAuth, requireAdmin, async (req, res, next) => {
         votes: 0,
       })),
       totalVotes: 0,
-      closesAt: new Date(Date.now() + durationSeconds * 1000),
+      closesAt: new Date(Date.now() + durationMs),
       closed: false,
       createdBy: req.user._id,
     });

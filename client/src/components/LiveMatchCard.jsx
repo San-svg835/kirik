@@ -28,9 +28,6 @@ export function LiveMatchCard({
   scorecard,
   summaries = [],
   insights,
-  isAdmin = false,
-  onSimulate,
-  simulating = false,
 }) {
   const [tab, setTab] = useState('overview');
 
@@ -73,17 +70,6 @@ export function LiveMatchCard({
             <span className="rounded-full border border-kb-border bg-kb-surface px-3 py-1 font-medium">
               {match.competition} · {match.venue}
             </span>
-            {isAdmin && onSimulate && (
-              <button
-                type="button"
-                disabled={simulating}
-                onClick={() => onSimulate('step')}
-                className="kb-btn-accent px-3 py-1 text-xs"
-              >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                {simulating ? 'Simulating...' : 'Step +1 Ball'}
-              </button>
-            )}
           </div>
         </div>
 
