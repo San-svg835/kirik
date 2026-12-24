@@ -64,6 +64,7 @@ const matchSchema = new mongoose.Schema(
     target: { type: Number, default: null },
     statusText: { type: String, default: 'Match in progress' },
     simulatorEnabled: { type: Boolean, default: true },
+    simulationSpeedMs: { type: Number, default: 2500 },
     lastBallAt: { type: Date, default: null },
     scores: { type: [inningsScoreSchema], default: [] },
     // Current striker / non-striker / bowler indices for resume consistency
@@ -101,6 +102,7 @@ matchSchema.methods.toPublicJSON = function toPublicJSON() {
     target: this.target,
     statusText: this.statusText,
     simulatorEnabled: this.simulatorEnabled,
+    simulationSpeedMs: this.simulationSpeedMs || 2500,
     lastBallAt: this.lastBallAt,
     scores: this.scores,
   };

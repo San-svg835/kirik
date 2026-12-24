@@ -35,6 +35,15 @@ const userSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    status: {
+      type: String,
+      enum: ['active', 'suspended'],
+      default: 'active',
+    },
+    warnings: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     timestamps: true,
@@ -47,6 +56,8 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
     name: this.name,
     email: this.email,
     role: this.role,
+    status: this.status || 'active',
+    warnings: this.warnings || 0,
     avatarUrl: this.avatarUrl || '',
     createdAt: this.createdAt,
   };

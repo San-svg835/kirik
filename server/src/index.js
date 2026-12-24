@@ -4,6 +4,7 @@ import { assertRequiredEnv, env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { createRedisPubSub } from './config/redis.js';
 import { ensureDemoMatch, onBallSimulated, startSimulatorLoop, stopAllSimulators } from './services/simulator.js';
+import { ensureDirectorySeeded } from './services/seedDirectory.js';
 import { createWsHub } from './services/wsHub.js';
 import { deliverLocalEvent, publishEvent, setRemotePublisher, subscribeEvents } from './services/eventBus.js';
 
@@ -22,8 +23,9 @@ async function start() {
     console.log(`Redis pub/sub inactive (${redisStatus.reason}); running in single-instance mode`);
   }
 
-  // Ensure persistent demo match exists; only one instance runs the simulator loop (SIMULATOR_ENABLED=true)
+  // Ensure persistent demo match & directory records exist
   const demo = await ensureDemoMatch();
+  await ensureDirectorySeeded();
   const simulatorEnabled = process.env.SIMULATOR_ENABLED !== 'false';
   const intervalMs = Number(process.env.SIMULATOR_INTERVAL_MS) || 2500;
   if (simulatorEnabled && demo.simulatorEnabled) {

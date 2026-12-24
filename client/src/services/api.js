@@ -75,14 +75,24 @@ export const api = {
     return apiRequest(`/api/directory/matches${qs ? `?${qs}` : ''}`);
   },
   directoryTournaments: () => apiRequest('/api/directory/tournaments'),
-  directoryTeams: () => apiRequest('/api/directory/teams'),
-  directoryPlayers: () => apiRequest('/api/directory/players'),
+  directoryTeams: (q = '') => apiRequest(`/api/directory/teams${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  directoryTeam: (id) => apiRequest(`/api/directory/teams/${encodeURIComponent(id)}`),
+  directoryPlayers: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/api/directory/players${qs ? `?${qs}` : ''}`);
+  },
+  directoryPlayer: (id) => apiRequest(`/api/directory/players/${encodeURIComponent(id)}`),
+  follow: (targetType, targetId) =>
+    apiRequest('/api/directory/follow', { method: 'POST', body: JSON.stringify({ targetType, targetId }) }),
+  unfollow: (targetType, targetId) =>
+    apiRequest('/api/directory/unfollow', { method: 'POST', body: JSON.stringify({ targetType, targetId }) }),
+  following: () => apiRequest('/api/directory/following'),
   directoryCompare: (type, a, b) =>
     apiRequest(`/api/directory/compare?type=${encodeURIComponent(type)}&a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
-  simulate: (id, action = 'step') =>
+  simulate: (id, payload = 'step') =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/simulate`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(typeof payload === 'string' ? { action: payload } : payload),
     }),
   predict: (id, payload) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/predictions`, {
@@ -152,14 +162,34 @@ export const api = {
     apiRequest(`/api/groups/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
   // Admin Dashboard
   adminOverview: () => apiRequest('/api/admin/overview'),
-  adminUsers: () => apiRequest('/api/admin/users'),
+  adminCreateMatch: (payload) => apiRequest('/api/admin/matches', { method: 'POST', body: JSON.stringify(payload) }),
+  adminDeleteMatch: (id) => apiRequest(`/api/admin/matches/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminTeams: () => apiRequest('/api/admin/teams'),
+  adminCreateTeam: (payload) => apiRequest('/api/admin/teams', { method: 'POST', body: JSON.stringify(payload) }),
+  adminDeleteTeam: (id) => apiRequest(`/api/admin/teams/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminPlayers: () => apiRequest('/api/admin/players'),
+  adminCreatePlayer: (payload) => apiRequest('/api/admin/players', { method: 'POST', body: JSON.stringify(payload) }),
+  adminDeletePlayer: (id) => apiRequest(`/api/admin/players/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminTournaments: () => apiRequest('/api/admin/tournaments'),
+  adminCreateTournament: (payload) => apiRequest('/api/admin/tournaments', { method: 'POST', body: JSON.stringify(payload) }),
+  adminDeleteTournament: (id) => apiRequest(`/api/admin/tournaments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminUsers: (q = '') => apiRequest(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   adminSetUserRole: (id, role) =>
     apiRequest(`/api/admin/users/${encodeURIComponent(id)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  adminSetUserStatus: (id, status) =>
+    apiRequest(`/api/admin/users/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  adminWarnUser: (id) =>
+    apiRequest(`/api/admin/users/${encodeURIComponent(id)}/warn`, { method: 'POST' }),
   adminChat: () => apiRequest('/api/admin/chat'),
   adminDeleteChat: (id) =>
     apiRequest(`/api/admin/chat/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   adminClosePoll: (id) =>
     apiRequest(`/api/admin/polls/${encodeURIComponent(id)}/close`, { method: 'PATCH' }),
+  adminDeletePoll: (id) =>
+    apiRequest(`/api/admin/polls/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminReports: () => apiRequest('/api/admin/reports'),
+  adminSettings: () => apiRequest('/api/admin/settings'),
+  adminUpdateSettings: (payload) => apiRequest('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   adminAiStatus: () => apiRequest('/api/admin/ai-status'),
   adminLogs: () => apiRequest('/api/admin/logs'),
 };

@@ -17,6 +17,11 @@ import { generateAndSaveInningsSummary } from './inningsSummary.js';
 const DEFAULT_INTERVAL_MS = 2500;
 const timers = new Map();
 const listeners = new Set();
+const haltedMatches = new Set();
+
+export function isSimulatorRunning(matchId = 'demo') {
+  return timers.has(String(matchId).toLowerCase());
+}
 
 export function onBallSimulated(callback) {
   listeners.add(callback);
@@ -263,9 +268,13 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     statusText: match.statusText,
     phase: match.phase,
     target: match.target,
+    simulatorEnabled: match.simulatorEnabled,
     createdAt: ball.createdAt,
   };
 
+  if (options.isTick && haltedMatches.has(match.matchId)) {
+    return { aborted: true, match: match.toPublicJSON() };
+  }
   emitEvent(payload);
 
   // Generate one-line commentary strictly from this ball's data AFTER ball is broadcast
@@ -359,31 +368,50 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
 
 export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS) {
   const normalizedId = String(matchId).toLowerCase();
-  if (timers.has(normalizedId)) return;
+  haltedMatches.delete(normalizedId);
+  if (timers.has(normalizedId)) {
+    clearInterval(timers.get(normalizedId));
+    timers.delete(normalizedId);
+  }
 
   let runningTick = false;
   const timer = setInterval(async () => {
-    if (runningTick) return;
+    if (runningTick || haltedMatches.has(normalizedId)) return;
     runningTick = true;
     try {
-      await advanceMatchOnce(normalizedId);
+      await advanceMatchOnce(normalizedId, { isTick: true });
     } catch (err) {
       console.error(`[simulator ${normalizedId}] tick failed:`, err.message);
     } finally {
       runningTick = false;
     }
-  }, intervalMs);
+  }, Math.max(500, Number(intervalMs) || DEFAULT_INTERVAL_MS));
 
   timers.set(normalizedId, timer);
 }
 
 export function stopSimulatorLoop(matchId = 'demo') {
   const normalizedId = String(matchId).toLowerCase();
+  haltedMatches.add(normalizedId);
   const timer = timers.get(normalizedId);
   if (timer) {
     clearInterval(timer);
     timers.delete(normalizedId);
   }
+}
+
+export function emitSimulatorStatus(match, state = 'updated') {
+  emitEvent({
+    type: 'sim_status',
+    matchId: match.matchId,
+    state,
+    simulatorEnabled: Boolean(match.simulatorEnabled),
+    simulationSpeedMs: match.simulationSpeedMs || DEFAULT_INTERVAL_MS,
+    status: match.status,
+    phase: match.phase,
+    innings: match.innings,
+    statusText: match.statusText,
+  });
 }
 
 export function stopAllSimulators() {

@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   Bell,
   Bot,
   Compass,
@@ -35,6 +34,7 @@ import { InsightsPanel } from './components/InsightsPanel.jsx';
 import { SquadGroupsPanel } from './components/SquadGroupsPanel.jsx';
 import { AdminDashboard } from './components/AdminDashboard.jsx';
 import { TeamFlag } from './components/TeamFlag.jsx';
+import { KrikbuzzLogo } from './components/KrikbuzzLogo.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -77,9 +77,19 @@ export default function App() {
   const [scorecard, setScorecard] = useState(null);
   const [insights, setInsights] = useState(null);
   const [onlineCount, setOnlineCount] = useState(0);
-  const [wicketAlerts, setWicketAlerts] = useState(false);
+  const [wicketAlerts, setWicketAlerts] = useState(() => {
+    try {
+      return localStorage.getItem('krikbuzz_wicket_alerts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [following, setFollowing] = useState({ teams: [], players: [] });
+  const [followTab, setFollowTab] = useState('teams');
   const [retryCount, setRetryCount] = useState(0);
   const [pinnedIds, setPinnedIds] = useState(['demo']);
+  const lastNotifiedSeqRef = useRef(0);
+  const simActiveRef = useRef(true);
 
   // Capture PWA beforeinstallprompt so we can show an Install App button
   useEffect(() => {
@@ -148,6 +158,7 @@ export default function App() {
         const demo = listRes.matches?.find((m) => m.id === 'demo') || listRes.matches?.[0] || null;
         if (!active) return;
         setDemoMatch(demo);
+        simActiveRef.current = Boolean(demo?.simulatorEnabled && demo?.phase !== 'completed');
         setSecondPreview(dirRes.matches?.[0] || null);
         setMatchError('');
         if (demo) targetMatchId = demo.id;
@@ -166,6 +177,23 @@ export default function App() {
         },
         onMessage: (msg) => {
           if (!active) return;
+          if (msg.type === 'sim_status') {
+            simActiveRef.current = Boolean(msg.simulatorEnabled && msg.phase !== 'completed');
+            setDemoMatch((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    simulatorEnabled: msg.simulatorEnabled,
+                    simulationSpeedMs: msg.simulationSpeedMs ?? prev.simulationSpeedMs,
+                    status: msg.status ?? prev.status,
+                    phase: msg.phase ?? prev.phase,
+                    innings: msg.innings ?? prev.innings,
+                    statusText: msg.statusText ?? prev.statusText,
+                  }
+                : prev
+            );
+            return;
+          }
           if (msg.type === 'presence' && typeof msg.onlineCount === 'number') {
             setOnlineCount(msg.onlineCount);
             return;
@@ -215,11 +243,15 @@ export default function App() {
           if (msg.type === 'ball') {
             if (
               msg.isWicket &&
+              simActiveRef.current &&
+              msg.simulatorEnabled !== false &&
+              msg.seq > lastNotifiedSeqRef.current &&
               typeof window !== 'undefined' &&
               'Notification' in window &&
               Notification.permission === 'granted' &&
               wicketAlerts
             ) {
+              lastNotifiedSeqRef.current = msg.seq;
               try {
                 new Notification('WICKET! — Krikbuzz Live', {
                   body: `${msg.bowler} dismisses ${msg.batter} (${msg.wicket?.kind || 'out'}) · ${msg.scoreboard?.runs}/${msg.scoreboard?.wickets}`,
@@ -228,6 +260,7 @@ export default function App() {
                 // ignore notification errors
               }
             }
+            api.scorecard(targetMatchId).then((res) => { if (active) setScorecard(res.scorecard || null); }).catch(() => {});
             setBalls((prev) =>
               prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
             );
@@ -283,22 +316,40 @@ export default function App() {
       api.myPredictions('demo').then((res) => {
         if (active) setPredictions(res.predictions || []);
       }).catch(() => {});
+      api.following().then((res) => {
+        if (active) setFollowing({ teams: res.teams || [], players: res.players || [] });
+      }).catch(() => {});
     } else {
       setPredictions([]);
+      setFollowing({ teams: [], players: [] });
     }
     return () => {
       active = false;
     };
   }, [user]);
 
+  async function refreshFollowing() {
+    if (!user) return;
+    try {
+      const res = await api.following();
+      setFollowing({ teams: res.teams || [], players: res.players || [] });
+    } catch {
+      // ignore
+    }
+  }
+
   async function toggleWicketAlerts() {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     if (wicketAlerts) {
       setWicketAlerts(false);
+      try { localStorage.setItem('krikbuzz_wicket_alerts', 'false'); } catch {}
       return;
     }
     const perm = await Notification.requestPermission();
-    if (perm === 'granted') setWicketAlerts(true);
+    if (perm === 'granted') {
+      setWicketAlerts(true);
+      try { localStorage.setItem('krikbuzz_wicket_alerts', 'true'); } catch {}
+    }
   }
 
   async function handleAskMatch(question, matchId = 'demo') {
@@ -350,11 +401,14 @@ export default function App() {
     }
   }
 
-  async function handleSimulate(action = 'step') {
+  async function handleSimulate(action = 'step', extraBody = {}) {
     setSimulating(true);
     try {
-      const res = await api.simulate('demo', action);
-      if (res.match) setDemoMatch(res.match);
+      const res = await api.simulate('demo', { action, ...extraBody });
+      if (res.match) {
+        setDemoMatch(res.match);
+        simActiveRef.current = Boolean(res.match.simulatorEnabled && res.match.phase !== 'completed');
+      }
       if (res.ball) {
         setBalls((prev) =>
           prev.some((b) => b.seq === res.ball.seq) ? prev : [...prev, res.ball].slice(-80)
@@ -423,14 +477,7 @@ export default function App() {
       <div className="min-h-screen bg-kb-bg text-kb-text">
         <header className="border-b border-kb-border bg-kb-card">
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-kb-primary text-kb-primary-fg">
-                <Activity className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <span className="text-lg font-extrabold tracking-tight text-kb-text">
-                Krikbuzz <span className="text-kb-accent">Live</span>
-              </span>
-            </div>
+            <KrikbuzzLogo />
 
             <nav className="hidden items-center gap-6 text-xs font-semibold text-kb-muted md:flex">
               <a href="#matches-preview" className="hover:text-kb-text">Live Matches</a>
@@ -716,13 +763,8 @@ export default function App() {
             >
               {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
-            <button type="button" onClick={() => setActiveNav('home')} className="flex items-center gap-2 text-left">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-kb-primary text-kb-primary-fg">
-                <Activity className="h-4 w-4" aria-hidden="true" />
-              </div>
-              <span className="text-base font-extrabold tracking-tight text-kb-text">
-                Krikbuzz <span className="text-kb-accent">Live</span>
-              </span>
+            <button type="button" onClick={() => setActiveNav('home')} className="text-left">
+              <KrikbuzzLogo />
             </button>
             <span
               className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold sm:inline-flex ${
@@ -1003,26 +1045,121 @@ export default function App() {
           )}
 
           {/* MATCH CENTRE & DISCOVERY */}
-          {activeNav === 'discovery' && <DiscoveryPanel />}
+          {activeNav === 'discovery' && (
+            <DiscoveryPanel user={user} onFollowingChange={refreshFollowing} />
+          )}
 
-          {/* PROFILE */}
+          {/* PROFILE + DEDICATED FOLLOWING SECTION */}
           {activeNav === 'profile' && (
-            <section className="kb-card max-w-xl p-6">
-              <h2 className="text-lg font-bold text-kb-text">Signed in as {user.name}</h2>
-              <p className="mt-1 text-sm text-kb-muted">{user.email}</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <span className="rounded-lg border border-kb-border bg-kb-secondary px-3 py-1 text-xs font-semibold uppercase text-kb-text">
-                  Role: {user.role}
-                </span>
-                <span className="rounded-lg border border-kb-border bg-kb-surface px-3 py-1 text-xs text-kb-muted">
-                  Authenticated via Bearer JWT
-                </span>
-              </div>
-              <button type="button" onClick={logout} className="kb-btn-secondary mt-5">
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                Log out
-              </button>
-            </section>
+            <div className="space-y-6">
+              <section className="kb-card max-w-xl p-6">
+                <h2 className="text-lg font-bold text-kb-text">Signed in as {user.name}</h2>
+                <p className="mt-1 text-sm text-kb-muted">{user.email}</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <span className="rounded-lg border border-kb-border bg-kb-secondary px-3 py-1 text-xs font-semibold uppercase text-kb-text">
+                    Role: {user.role}
+                  </span>
+                  <span className="rounded-lg border border-kb-border bg-kb-surface px-3 py-1 text-xs text-kb-muted">
+                    Authenticated via Bearer JWT
+                  </span>
+                </div>
+                <button type="button" onClick={logout} className="kb-btn-secondary mt-5">
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Log out
+                </button>
+              </section>
+
+              <section className="kb-card p-6 space-y-4" aria-label="Following teams and players">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-kb-text">Following</h3>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFollowTab('teams')}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                        followTab === 'teams'
+                          ? 'bg-kb-primary text-kb-primary-fg'
+                          : 'border border-kb-border bg-kb-surface text-kb-muted'
+                      }`}
+                    >
+                      Following Teams ({following.teams.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFollowTab('players')}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                        followTab === 'players'
+                          ? 'bg-kb-primary text-kb-primary-fg'
+                          : 'border border-kb-border bg-kb-surface text-kb-muted'
+                      }`}
+                    >
+                      Following Players ({following.players.length})
+                    </button>
+                  </div>
+                </div>
+
+                {followTab === 'teams' && (
+                  following.teams.length === 0 ? (
+                    <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs text-kb-muted">
+                      You are not following any teams yet.{' '}
+                      <button type="button" onClick={() => setActiveNav('discovery')} className="font-semibold text-kb-primary underline">
+                        Explore Teams & Players
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {following.teams.map((t) => (
+                        <div key={t.id} className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface p-3 text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <TeamFlag code={t.shortName} name={t.name} size="sm" />
+                            <div>
+                              <p className="font-bold text-kb-text">{t.name}</p>
+                              <p className="text-kb-muted">{t.followerCount} followers</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => api.unfollow('team', t.slug || t.id).then(refreshFollowing)}
+                            className="kb-btn-secondary px-2.5 py-1 text-[11px]"
+                          >
+                            Unfollow
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+
+                {followTab === 'players' && (
+                  following.players.length === 0 ? (
+                    <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs text-kb-muted">
+                      You are not following any players yet.{' '}
+                      <button type="button" onClick={() => setActiveNav('discovery')} className="font-semibold text-kb-primary underline">
+                        Explore Teams & Players
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {following.players.map((p) => (
+                        <div key={p.id} className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface p-3 text-xs">
+                          <div>
+                            <p className="font-bold text-kb-text">{p.name}</p>
+                            <p className="text-kb-muted uppercase">{p.role} · {p.teamId}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => api.unfollow('player', p.slug || p.id).then(refreshFollowing)}
+                            className="kb-btn-secondary px-2.5 py-1 text-[11px]"
+                          >
+                            Unfollow
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+              </section>
+            </div>
           )}
 
           {/* ADMIN DASHBOARD */}
@@ -1035,6 +1172,7 @@ export default function App() {
               simulating={simulating}
               onCreatePoll={handleCreatePoll}
               onVotePoll={handleVotePoll}
+              onLogout={logout}
             />
           )}
         </main>
