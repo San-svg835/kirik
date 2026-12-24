@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
-  Award,
   Bell,
   Bot,
   Compass,
+  Download,
   Home,
   LogOut,
   Menu,
@@ -29,11 +29,12 @@ import { PredictionsPanel } from './components/PredictionsPanel.jsx';
 import { LeaderboardCard } from './components/LeaderboardCard.jsx';
 import { ChatRoom } from './components/ChatRoom.jsx';
 import { AskMatchPanel } from './components/AskMatchPanel.jsx';
-import { InningsSummaryCard } from './components/InningsSummaryCard.jsx';
 import { PollsPanel } from './components/PollsPanel.jsx';
-import { ScorecardPanel } from './components/ScorecardPanel.jsx';
 import { DiscoveryPanel } from './components/DiscoveryPanel.jsx';
 import { InsightsPanel } from './components/InsightsPanel.jsx';
+import { SquadGroupsPanel } from './components/SquadGroupsPanel.jsx';
+import { AdminDashboard } from './components/AdminDashboard.jsx';
+import { TeamFlag } from './components/TeamFlag.jsx';
 import { api } from './services/api.js';
 import { createMatchSocket } from './services/wsClient.js';
 
@@ -52,13 +53,15 @@ export default function App() {
   const { theme, toggleTheme } = useTheme();
 
   const [activeNav, setActiveNav] = useState('home');
-  const [guestMode, setGuestMode] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [installFeedback, setInstallFeedback] = useState('');
 
   const [health, setHealth] = useState({ state: 'loading', status: '' });
   const [demoMatch, setDemoMatch] = useState(null);
+  const [secondPreview, setSecondPreview] = useState(null);
   const [matchLoading, setMatchLoading] = useState(true);
   const [balls, setBalls] = useState([]);
   const [matchError, setMatchError] = useState('');
@@ -66,6 +69,7 @@ export default function App() {
   const [simulating, setSimulating] = useState(false);
 
   const [predictions, setPredictions] = useState([]);
+  const [predictionSummary, setPredictionSummary] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
   const [summaries, setSummaries] = useState([]);
@@ -76,6 +80,30 @@ export default function App() {
   const [wicketAlerts, setWicketAlerts] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [pinnedIds, setPinnedIds] = useState(['demo']);
+
+  // Capture PWA beforeinstallprompt so we can show an Install App button
+  useEffect(() => {
+    function onBeforeInstall(e) {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  async function handleInstallPwa() {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+        setInstallFeedback('App installed!');
+      }
+      return;
+    }
+    setInstallFeedback('Use your browser menu → "Install Krikbuzz Live" or "Add to Home Screen".');
+    setTimeout(() => setInstallFeedback(''), 5000);
+  }
 
   // Close mobile drawer or AI modal on Escape
   useEffect(() => {
@@ -104,7 +132,7 @@ export default function App() {
     };
   }, []);
 
-  // Load initial match snapshot then stream live via native WebSocket with replay
+  // Load initial match snapshot + second preview, then stream live via native WebSocket
   useEffect(() => {
     let active = true;
     let socket = null;
@@ -113,10 +141,14 @@ export default function App() {
       let targetMatchId = 'demo';
       if (active) setMatchLoading(true);
       try {
-        const listRes = await api.matches();
+        const [listRes, dirRes] = await Promise.all([
+          api.matches(),
+          api.directoryMatches({ status: 'upcoming' }).catch(() => ({ matches: [] })),
+        ]);
         const demo = listRes.matches?.find((m) => m.id === 'demo') || listRes.matches?.[0] || null;
         if (!active) return;
         setDemoMatch(demo);
+        setSecondPreview(dirRes.matches?.[0] || null);
         setMatchError('');
         if (demo) targetMatchId = demo.id;
       } catch (err) {
@@ -175,12 +207,9 @@ export default function App() {
             return;
           }
           if (msg.type === 'leaderboard_update') {
-            api.leaderboard(targetMatchId).then((res) => {
-              if (active) setLeaderboard(res.leaderboard || []);
-            }).catch(() => {});
-            api.myPredictions(targetMatchId).then((res) => {
-              if (active) setPredictions(res.predictions || []);
-            }).catch(() => {});
+            api.leaderboard(targetMatchId).then((res) => { if (active) setLeaderboard(res.leaderboard || []); }).catch(() => {});
+            api.predictionSummary(targetMatchId).then((res) => { if (active) setPredictionSummary(res.summary || null); }).catch(() => {});
+            api.myPredictions(targetMatchId).then((res) => { if (active) setPredictions(res.predictions || []); }).catch(() => {});
             return;
           }
           if (msg.type === 'ball') {
@@ -239,10 +268,11 @@ export default function App() {
     };
   }, [retryCount, wicketAlerts]);
 
-  // Load leaderboard, chat, summaries, polls, scorecard, insights & user prediction history
+  // Load authenticated data
   useEffect(() => {
     let active = true;
     api.leaderboard('demo').then((res) => { if (active) setLeaderboard(res.leaderboard || []); }).catch(() => {});
+    api.predictionSummary('demo').then((res) => { if (active) setPredictionSummary(res.summary || null); }).catch(() => {});
     api.chatHistory('demo').then((res) => { if (active) setChatMessages(res.messages || []); }).catch(() => {});
     api.summaries('demo').then((res) => { if (active) setSummaries(res.summaries || []); }).catch(() => {});
     api.polls('demo').then((res) => { if (active) setPolls(res.polls || []); }).catch(() => {});
@@ -316,6 +346,7 @@ export default function App() {
     const res = await api.predict('demo', payload);
     if (res.prediction) {
       setPredictions((prev) => [res.prediction, ...prev]);
+      api.predictionSummary('demo').then((s) => setPredictionSummary(s.summary || null)).catch(() => {});
     }
   }
 
@@ -374,8 +405,20 @@ export default function App() {
     </button>
   );
 
-  // Landing Page (matches hand-drawn wireframe: top bar, Login/Signup left, Matches Live right)
-  if (!loading && !user && !guestMode) {
+  const InstallPwaButton = (
+    <button
+      type="button"
+      onClick={handleInstallPwa}
+      title="Install Krikbuzz Live App"
+      className="inline-flex items-center gap-1.5 rounded-xl border border-kb-border bg-kb-surface px-3 py-1.5 text-xs font-semibold text-kb-text transition hover:border-kb-primary"
+    >
+      <Download className="h-3.5 w-3.5 text-kb-accent" aria-hidden="true" />
+      <span className="hidden sm:inline">Install App</span>
+    </button>
+  );
+
+  // PUBLIC LANDING PAGE (Strict Auth Gate: unauthenticated users only see Landing / Login / Signup)
+  if (!loading && !user) {
     return (
       <div className="min-h-screen bg-kb-bg text-kb-text">
         <header className="border-b border-kb-border bg-kb-card">
@@ -390,128 +433,169 @@ export default function App() {
             </div>
 
             <nav className="hidden items-center gap-6 text-xs font-semibold text-kb-muted md:flex">
+              <a href="#matches-preview" className="hover:text-kb-text">Live Matches</a>
               <a href="#about" className="hover:text-kb-text">About</a>
-              <a href="#experience" className="hover:text-kb-text">What can you experience?</a>
-              <button
-                type="button"
-                onClick={() => setGuestMode(true)}
-                className="text-kb-primary hover:underline"
-              >
-                Explore Live Matches →
-              </button>
             </nav>
 
             <div className="flex items-center gap-2">
+              {InstallPwaButton}
               {ThemeToggleButton}
-              <button
-                type="button"
-                onClick={() => setGuestMode(true)}
-                className="kb-btn-secondary px-3 py-1.5 text-xs"
-              >
-                Guest View
-              </button>
+              <a href="#auth-section" className="kb-btn-primary px-3.5 py-1.5 text-xs">
+                Login / Sign Up
+              </a>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto grid max-w-6xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:items-start lg:py-12">
-          {/* Left column: Login / Signup */}
-          <div className="space-y-4 lg:col-span-5">
-            <AuthCard onSuccess={() => setActiveNav('home')} />
-            <p className="text-center text-xs text-kb-muted">
-              Just browsing?{' '}
-              <button
-                type="button"
-                onClick={() => setGuestMode(true)}
-                className="font-semibold text-kb-primary underline"
-              >
-                Continue to live scores as guest
-              </button>
-            </p>
+        {installFeedback && (
+          <div className="border-b border-kb-border bg-kb-secondary px-4 py-2 text-center text-xs font-medium text-kb-text">
+            {installFeedback}
           </div>
+        )}
 
-          {/* Right column: Matches Live preview */}
-          <div className="space-y-5 lg:col-span-7" id="experience">
-            <div className="kb-card p-5 sm:p-6">
-              <div className="mb-4 flex items-center justify-between">
-                <h1 className="text-xl font-extrabold text-kb-text">Matches Live</h1>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-kb-live px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
-                  <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                  LIVE
+        {/* Cricket Stadium Banner Background behind Auth & Hero */}
+        <section
+          id="auth-section"
+          className="relative overflow-hidden border-b border-kb-border bg-cover bg-center"
+          style={{
+            backgroundImage:
+              theme === 'dark'
+                ? 'linear-gradient(rgba(17,19,21,0.78), rgba(17,19,21,0.92)), url(/cricket-banner.jpg)'
+                : 'linear-gradient(rgba(247,242,232,0.82), rgba(247,242,232,0.92)), url(/cricket-banner.jpg)',
+          }}
+        >
+          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-14">
+            {/* Left: Sign In / Sign Up */}
+            <div className="lg:col-span-5">
+              <AuthCard onSuccess={() => setActiveNav('home')} />
+            </div>
+
+            {/* Right: Hero + 2 Live Match Previews */}
+            <div className="space-y-5 lg:col-span-7" id="matches-preview">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-kb-border bg-kb-card px-3 py-1 text-xs font-bold text-kb-primary">
+                  Live Cricket Platform
                 </span>
+                <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-kb-text sm:text-4xl">
+                  Every Ball. Every Prediction. <span className="text-kb-accent">Live.</span>
+                </h1>
+                <p className="mt-2 text-sm text-kb-muted">
+                  Sign in to unlock real-time ball-by-ball scorecards, match analysis, AI insights, fan predictions, and Squad Zone communities.
+                </p>
               </div>
 
-              {demoMatch ? (
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-kb-border bg-kb-surface p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-2xl">{demoMatch.teamA?.flag || '🏏'}</span>
-                        <div>
-                          <p className="text-xs font-semibold text-kb-muted">{demoMatch.teamA?.name}</p>
-                          <p className="text-lg font-extrabold text-kb-text">
-                            {inn1 ? `${inn1.runs}/${inn1.wickets}` : '0/0'}{' '}
-                            <span className="text-xs font-normal text-kb-muted">({inn1?.overs || '0.0'})</span>
-                          </p>
-                        </div>
-                      </div>
-                      <span className="text-xs font-bold text-kb-muted">VS</span>
-                      <div className="flex items-center gap-2.5 text-right">
-                        <div>
-                          <p className="text-xs font-semibold text-kb-muted">{demoMatch.teamB?.name}</p>
-                          <p className="text-lg font-extrabold text-kb-text">
-                            {inn2 ? `${inn2.runs}/${inn2.wickets}` : 'Yet to bat'}
-                          </p>
-                        </div>
-                        <span className="text-2xl">{demoMatch.teamB?.flag || '🏏'}</span>
-                      </div>
-                    </div>
-                    <p className="mt-2.5 text-center text-xs font-semibold text-kb-accent">
-                      {demoMatch.statusText}
-                    </p>
+              {/* Exactly TWO Match Previews */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                {/* Preview 1: Live Demo Match */}
+                <div className="kb-card p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-kb-muted">
+                      {demoMatch?.competition || 'Krikbuzz Live Demo Cup'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-kb-live px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                      LIVE
+                    </span>
                   </div>
+                  {demoMatch ? (
+                    <>
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2">
+                          <TeamFlag code={demoMatch.teamA?.shortName} name={demoMatch.teamA?.name} size="sm" />
+                          <span className="font-bold text-kb-text">{demoMatch.teamA?.shortName}</span>
+                        </div>
+                        <span className="font-extrabold text-kb-text">
+                          {inn1 ? `${inn1.runs}/${inn1.wickets} (${inn1.overs})` : '0/0'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2">
+                          <TeamFlag code={demoMatch.teamB?.shortName} name={demoMatch.teamB?.name} size="sm" />
+                          <span className="font-bold text-kb-text">{demoMatch.teamB?.shortName}</span>
+                        </div>
+                        <span className="font-semibold text-kb-muted">
+                          {inn2 ? `${inn2.runs}/${inn2.wickets} (${inn2.overs})` : 'Yet to bat'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-semibold text-kb-accent">{demoMatch.statusText}</p>
+                    </>
+                  ) : (
+                    <p className="text-xs text-kb-muted">Connecting to live match...</p>
+                  )}
                 </div>
-              ) : (
-                <p className="text-xs text-kb-muted">Connecting to live match stream...</p>
-              )}
-            </div>
 
-            <div id="about" className="kb-card grid gap-4 p-5 sm:grid-cols-3">
-              <div>
-                <p className="text-xs font-bold text-kb-primary">Realtime WebSockets</p>
-                <p className="mt-1 text-xs text-kb-muted">Sub-second ball-by-ball updates with automatic replay.</p>
-              </div>
-              <div>
-                <p className="text-xs font-bold text-kb-primary">Predict & Win</p>
-                <p className="mt-1 text-xs text-kb-muted">Lock over predictions, vote in polls & climb the leaderboard.</p>
-              </div>
-              <div>
-                <p className="text-xs font-bold text-kb-primary">Fact-Grounded AI</p>
-                <p className="mt-1 text-xs text-kb-muted">Ask the Match & per-ball commentary backed by stored stats.</p>
+                {/* Preview 2: Second Match Preview */}
+                <div className="kb-card p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-kb-muted">
+                      {secondPreview?.competition || 'Sample World Series 2026'}
+                    </span>
+                    <span className="rounded-full border border-kb-border bg-kb-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-kb-text">
+                      {secondPreview?.status || 'Upcoming'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <TeamFlag code={secondPreview?.teamA || 'IND'} size="sm" />
+                      <span className="font-bold text-kb-text">
+                        {(secondPreview?.teamA || 'IND').toUpperCase()}
+                      </span>
+                    </div>
+                    <span className="text-kb-muted">{secondPreview?.format || 'T20'}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <TeamFlag code={secondPreview?.teamB || 'AUS'} size="sm" />
+                      <span className="font-bold text-kb-text">
+                        {(secondPreview?.teamB || 'AUS').toUpperCase()}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-kb-muted">
+                      {secondPreview?.date ? new Date(secondPreview.date).toLocaleDateString() : 'Scheduled'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-kb-muted">
+                    Sign in to view full match centre & predictions
+                  </p>
+                </div>
               </div>
             </div>
           </div>
-        </main>
+        </section>
+
+        {/* About Krikbuzz */}
+        <section id="about" className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+          <h2 className="mb-5 text-xl font-extrabold text-kb-text">What You Can Experience</h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              { title: 'Live Cricket & Ball-by-Ball', desc: 'Sub-second WebSocket updates with automatic replay on reconnect.' },
+              { title: 'Match Analytics & Scorecards', desc: 'Full batting/bowling tables, partnerships, run-rate & worm charts.' },
+              { title: 'AI-Powered Insights', desc: 'Per-ball commentary, match summaries & fact-grounded Ask the Match.' },
+              { title: 'Over Predictions & Leaderboard', desc: 'Predict over run buckets, earn 10/3/0 points & compare with AI.' },
+              { title: 'Squad Zone Fan Communities', desc: 'Create or join fan groups, chat live, react & vote in polls.' },
+              { title: 'Teams, Players & Tournaments', desc: 'Explore fixtures, points tables, team & player comparisons.' },
+            ].map((item) => (
+              <div key={item.title} className="kb-card p-5">
+                <h3 className="text-sm font-bold text-kb-primary">{item.title}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-kb-muted">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     );
   }
 
-  // Wireframe Sidebar content
+  // Sidebar matching wireframe
   const SidebarContent = (
     <div className="flex h-full flex-col bg-kb-card">
-      {/* User header matching wireframe "Side bar design" */}
       <div className="flex items-center justify-between border-b border-kb-border px-4 py-4">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kb-primary text-sm font-bold text-kb-primary-fg">
             {initials}
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-kb-text">
-              {user ? user.name : 'Guest Fan'}
-            </p>
-            <p className="text-[11px] uppercase font-semibold text-kb-muted">
-              {user ? user.role : 'Read-only'}
-            </p>
+            <p className="truncate text-sm font-bold text-kb-text">{user?.name || 'Fan'}</p>
+            <p className="text-[11px] font-semibold uppercase text-kb-muted">{user?.role || 'fan'}</p>
           </div>
         </div>
         <button
@@ -524,7 +608,6 @@ export default function App() {
         </button>
       </div>
 
-      {/* Nav links */}
       <nav className="flex-1 space-y-1 px-3 py-3" aria-label="Main navigation">
         {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
           const Icon = item.icon;
@@ -558,8 +641,7 @@ export default function App() {
         })}
       </nav>
 
-      {/* Footer status */}
-      <div className="border-t border-kb-border p-4 space-y-2">
+      <div className="border-t border-kb-border p-4">
         <div className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface px-3 py-2 text-xs">
           <span className="text-kb-muted">API Health</span>
           <span
@@ -596,14 +678,12 @@ export default function App() {
         Skip to main content
       </a>
 
-      {/* Desktop Collapsible Sidebar */}
       {!sidebarCollapsed && (
         <aside className="hidden w-64 shrink-0 border-r border-kb-border bg-kb-card lg:block">
           <div className="sticky top-0 h-screen">{SidebarContent}</div>
         </aside>
       )}
 
-      {/* Mobile Drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
@@ -617,9 +697,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Main Navigation / Header */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-kb-border bg-kb-card px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -636,17 +714,9 @@ export default function App() {
               aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               className="hidden rounded-xl border border-kb-border bg-kb-surface p-2 text-kb-text hover:border-kb-primary lg:inline-flex"
             >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="h-4 w-4" />
-              ) : (
-                <PanelLeftClose className="h-4 w-4" />
-              )}
+              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveNav('home')}
-              className="flex items-center gap-2 text-left"
-            >
+            <button type="button" onClick={() => setActiveNav('home')} className="flex items-center gap-2 text-left">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-kb-primary text-kb-primary-fg">
                 <Activity className="h-4 w-4" aria-hidden="true" />
               </div>
@@ -662,18 +732,14 @@ export default function App() {
               }`}
               aria-live="polite"
             >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  wsStatus === 'connected' ? 'bg-kb-success' : 'bg-kb-accent'
-                }`}
-              />
+              <span className={`h-1.5 w-1.5 rounded-full ${wsStatus === 'connected' ? 'bg-kb-success' : 'bg-kb-accent'}`} />
               WS: {wsStatus}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
+            {InstallPwaButton}
             {ThemeToggleButton}
-
             <button
               type="button"
               onClick={toggleWicketAlerts}
@@ -687,56 +753,62 @@ export default function App() {
             >
               <Bell className="h-4 w-4" aria-hidden="true" />
             </button>
-
-            {user ? (
-              <button
-                type="button"
-                onClick={logout}
-                className="kb-btn-secondary px-3 py-1.5 text-xs"
-              >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Log out</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setGuestMode(false)}
-                className="kb-btn-primary px-3.5 py-1.5 text-xs"
-              >
-                Sign in
-              </button>
-            )}
+            <button type="button" onClick={logout} className="kb-btn-secondary px-3 py-1.5 text-xs">
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Log out</span>
+            </button>
           </div>
         </header>
 
-        {/* Page Body */}
+        {installFeedback && (
+          <div className="border-b border-kb-border bg-kb-secondary px-4 py-2 text-center text-xs font-medium text-kb-text">
+            {installFeedback}
+          </div>
+        )}
+
         <main
           id="main-content"
           tabIndex={-1}
           className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-4 pb-24 focus:outline-none sm:p-6 lg:pb-12"
         >
           {matchError && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-kb-danger"
-            >
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-kb-danger">
               <span>{matchError}</span>
-              <button
-                type="button"
-                onClick={() => setRetryCount((c) => c + 1)}
-                className="rounded-lg border border-kb-danger px-3 py-1 text-xs font-semibold"
-              >
+              <button type="button" onClick={() => setRetryCount((c) => c + 1)} className="rounded-lg border border-kb-danger px-3 py-1 text-xs font-semibold">
                 Retry
               </button>
             </div>
           )}
 
-          {/* HOME PAGE (Wireframe: Match 1/2 + Pinned Matches + Live Links / Where to Watch) */}
+          {/* HOME PAGE with Top Cricket Banner */}
           {activeNav === 'home' && (
             <div className="space-y-6">
+              {/* Top Cricket Banner */}
+              <section
+                className="relative overflow-hidden rounded-2xl border border-kb-border bg-cover bg-center p-6 sm:p-8"
+                style={{
+                  backgroundImage:
+                    theme === 'dark'
+                      ? 'linear-gradient(90deg, rgba(17,19,21,0.88), rgba(17,19,21,0.55)), url(/cricket-banner.jpg)'
+                      : 'linear-gradient(90deg, rgba(22,75,53,0.90), rgba(22,75,53,0.55)), url(/cricket-banner.jpg)',
+                }}
+              >
+                <div className="max-w-xl text-white">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Welcome back, {user?.name}
+                  </p>
+                  <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
+                    Krikbuzz Live Match Centre
+                  </h1>
+                  <p className="mt-1.5 text-xs sm:text-sm text-white/90">
+                    Follow live ball-by-ball action, lock over predictions, and explore team & player analytics.
+                  </p>
+                </div>
+              </section>
+
               <div className="grid gap-6 lg:grid-cols-12">
                 <div className="space-y-4 lg:col-span-8">
-                  <h1 className="text-lg font-extrabold text-kb-text">Live & Featured Matches</h1>
+                  <h2 className="text-lg font-extrabold text-kb-text">Live & Featured Matches</h2>
                   {matchLoading ? (
                     <div className="kb-card animate-pulse space-y-3 p-6" aria-busy="true">
                       <div className="h-5 w-40 rounded bg-kb-surface" />
@@ -762,51 +834,42 @@ export default function App() {
                         </button>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <p className="text-xs text-kb-muted">{demoMatch.competition}</p>
+                        <div className="space-y-1.5">
+                          <p className="text-xs text-kb-muted">{demoMatch.competition} · {demoMatch.venue}</p>
                           <p className="text-lg font-bold text-kb-text">{demoMatch.title}</p>
-                          <p className="mt-1 text-sm font-semibold text-kb-primary">
-                            {demoMatch.teamA?.shortName} {inn1 ? `${inn1.runs}/${inn1.wickets} (${inn1.overs})` : '0/0'}
-                            {inn2 ? ` · ${demoMatch.teamB?.shortName} ${inn2.runs}/${inn2.wickets} (${inn2.overs})` : ''}
-                          </p>
-                          <p className="mt-0.5 text-xs text-kb-accent">{demoMatch.statusText}</p>
+                          <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-kb-primary">
+                            <span className="inline-flex items-center gap-1.5">
+                              <TeamFlag code={demoMatch.teamA?.shortName} size="sm" />
+                              {demoMatch.teamA?.shortName} {inn1 ? `${inn1.runs}/${inn1.wickets} (${inn1.overs})` : '0/0'}
+                            </span>
+                            {inn2 && (
+                              <span className="inline-flex items-center gap-1.5">
+                                <TeamFlag code={demoMatch.teamB?.shortName} size="sm" />
+                                {demoMatch.teamB?.shortName} {inn2.runs}/{inn2.wickets} ({inn2.overs})
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-semibold text-kb-accent">{demoMatch.statusText}</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setActiveNav('live')}
-                          className="kb-btn-primary text-xs"
-                        >
-                          Open Live Match →
+                        <button type="button" onClick={() => setActiveNav('live')} className="kb-btn-primary text-xs">
+                          View Match →
                         </button>
                       </div>
                     </div>
                   ) : null}
 
-                  {/* Quick navigation cards */}
                   <div className="grid gap-4 sm:grid-cols-3">
-                    <button
-                      type="button"
-                      onClick={() => setActiveNav('predictions')}
-                      className="kb-card p-4 text-left transition hover:border-kb-primary"
-                    >
+                    <button type="button" onClick={() => setActiveNav('predictions')} className="kb-card p-4 text-left transition hover:border-kb-primary">
                       <Sparkles className="h-5 w-5 text-kb-accent" aria-hidden="true" />
                       <p className="mt-2 text-sm font-bold text-kb-text">Predictions</p>
-                      <p className="mt-0.5 text-xs text-kb-muted">Predict next over & view AI estimates</p>
+                      <p className="mt-0.5 text-xs text-kb-muted">AI vs Fan estimates & over predictions</p>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveNav('squad')}
-                      className="kb-card p-4 text-left transition hover:border-kb-primary"
-                    >
+                    <button type="button" onClick={() => setActiveNav('squad')} className="kb-card p-4 text-left transition hover:border-kb-primary">
                       <Users className="h-5 w-5 text-kb-primary" aria-hidden="true" />
                       <p className="mt-2 text-sm font-bold text-kb-text">Squad Zone</p>
-                      <p className="mt-0.5 text-xs text-kb-muted">Fan chat, live polls & leaderboard</p>
+                      <p className="mt-0.5 text-xs text-kb-muted">Fan groups, chat, polls & leaderboard</p>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveNav('discovery')}
-                      className="kb-card p-4 text-left transition hover:border-kb-primary"
-                    >
+                    <button type="button" onClick={() => setActiveNav('discovery')} className="kb-card p-4 text-left transition hover:border-kb-primary">
                       <Compass className="h-5 w-5 text-kb-primary" aria-hidden="true" />
                       <p className="mt-2 text-sm font-bold text-kb-text">Match Centre</p>
                       <p className="mt-0.5 text-xs text-kb-muted">Fixtures, standings & player profiles</p>
@@ -814,7 +877,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right column: Pinned Matches & Live Links */}
                 <div className="space-y-4 lg:col-span-4">
                   <div className="kb-card p-5">
                     <div className="mb-3 flex items-center gap-2">
@@ -826,18 +888,9 @@ export default function App() {
                     ) : (
                       <ul className="space-y-2 text-xs">
                         {pinnedIds.map((id) => (
-                          <li
-                            key={id}
-                            className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface px-3 py-2"
-                          >
-                            <span className="font-semibold text-kb-text">
-                              {demoMatch?.title || id.toUpperCase()}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setActiveNav('live')}
-                              className="font-semibold text-kb-primary hover:underline"
-                            >
+                          <li key={id} className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface px-3 py-2">
+                            <span className="font-semibold text-kb-text">{demoMatch?.title || id.toUpperCase()}</span>
+                            <button type="button" onClick={() => setActiveNav('live')} className="font-semibold text-kb-primary hover:underline">
                               View
                             </button>
                           </li>
@@ -860,154 +913,129 @@ export default function App() {
             </div>
           )}
 
-          {/* LIVE MATCH PAGE (Wireframe: Scoreboard + Commentary AI + Scorecard & Analysis + Innings Summary) */}
+          {/* LIVE MATCH PAGE */}
           {activeNav === 'live' && (
-            <div className="space-y-6">
-              <LiveMatchCard
-                match={demoMatch}
-                balls={balls}
-                isAdmin={user?.role === 'admin'}
-                onSimulate={handleSimulate}
-                simulating={simulating}
-              />
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="lg:col-span-8">
-                  <ScorecardPanel scorecard={scorecard} />
-                </div>
-                <div className="lg:col-span-4">
-                  <InningsSummaryCard summaries={summaries} />
-                </div>
-              </div>
-            </div>
+            <LiveMatchCard
+              match={demoMatch}
+              balls={balls}
+              scorecard={scorecard}
+              summaries={summaries}
+              insights={insights}
+              isAdmin={user?.role === 'admin'}
+              onSimulate={handleSimulate}
+              simulating={simulating}
+            />
           )}
 
-          {/* PREDICTIONS PAGE (Wireframe: AI Estimates + Fan's Estimate + Predict Next Over) */}
+          {/* PREDICTIONS PAGE */}
           {activeNav === 'predictions' && (
             <div className="space-y-6">
               <div className="grid gap-6 lg:grid-cols-12">
                 <div className="lg:col-span-7">
                   <InsightsPanel insights={insights} />
                 </div>
-                <div className="lg:col-span-5">
+                <div className="space-y-6 lg:col-span-5">
+                  <section className="kb-card p-5 sm:p-6" aria-label="Average Fan Estimate and AI comparison">
+                    <h3 className="text-base font-bold text-kb-text">Average Fan Estimate vs AI</h3>
+                    {!predictionSummary || predictionSummary.participants === 0 ? (
+                      <p className="mt-2 text-xs text-kb-muted">
+                        No fan predictions submitted yet for this cycle. Submit a prediction below to calculate the live fan average.
+                      </p>
+                    ) : (
+                      <div className="mt-3 space-y-3 text-xs">
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="rounded-xl border border-kb-border bg-kb-surface p-3">
+                            <span className="block text-kb-muted">Fan Avg (Next Over)</span>
+                            <span className="text-xl font-extrabold text-kb-accent">
+                              {predictionSummary.averageEstimate} runs
+                            </span>
+                            <span className="block text-[10px] text-kb-muted">
+                              {predictionSummary.participants} participant{predictionSummary.participants === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="rounded-xl border border-kb-border bg-kb-surface p-3">
+                            <span className="block text-kb-muted">AI Estimate</span>
+                            <span className="text-xl font-extrabold text-kb-primary">
+                              {insights?.estimates?.nextOverRuns ?? '—'} runs
+                            </span>
+                            <span className="block text-[10px] text-kb-muted">
+                              Diff:{' '}
+                              {insights?.estimates?.nextOverRuns !== undefined && predictionSummary.averageEstimate !== null
+                                ? Math.abs(insights.estimates.nextOverRuns - predictionSummary.averageEstimate).toFixed(1)
+                                : '—'}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-kb-muted">{predictionSummary.label}</p>
+                      </div>
+                    )}
+                  </section>
                   <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
                 </div>
               </div>
-              <PredictionsPanel
-                match={demoMatch}
-                user={user}
-                history={predictions}
-                onSubmit={handlePredict}
-              />
+              <PredictionsPanel match={demoMatch} user={user} history={predictions} onSubmit={handlePredict} />
             </div>
           )}
 
-          {/* SQUAD ZONE / FAN ZONE PAGE (Wireframe: Fan Chat + Live Polls + Leaderboard) */}
+          {/* SQUAD ZONE PAGE */}
           {activeNav === 'squad' && (
-            <div className="grid gap-6 lg:grid-cols-12">
-              <div className="lg:col-span-5">
-                <ChatRoom
-                  messages={chatMessages}
-                  user={user}
-                  onlineCount={onlineCount}
-                  onSend={handleSendChat}
-                  onReact={handleReactChat}
-                  onPin={handlePinChat}
-                />
-              </div>
-              <div className="lg:col-span-4">
-                <PollsPanel
-                  polls={polls}
-                  user={user}
-                  onVote={handleVotePoll}
-                  onCreate={handleCreatePoll}
-                />
-              </div>
-              <div className="lg:col-span-3">
-                <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
+            <div className="space-y-6">
+              <SquadGroupsPanel user={user} />
+              <div className="grid gap-6 lg:grid-cols-12">
+                <div className="lg:col-span-5">
+                  <ChatRoom
+                    messages={chatMessages}
+                    user={user}
+                    onlineCount={onlineCount}
+                    onSend={handleSendChat}
+                    onReact={handleReactChat}
+                    onPin={handlePinChat}
+                  />
+                </div>
+                <div className="lg:col-span-4">
+                  <PollsPanel polls={polls} user={user} onVote={handleVotePoll} onCreate={handleCreatePoll} />
+                </div>
+                <div className="lg:col-span-3">
+                  <LeaderboardCard rows={leaderboard} currentUserId={user?.id} />
+                </div>
               </div>
             </div>
           )}
 
-          {/* MATCH CENTRE & DISCOVERY PAGE */}
+          {/* MATCH CENTRE & DISCOVERY */}
           {activeNav === 'discovery' && <DiscoveryPanel />}
 
-          {/* ADMIN PAGE (Wireframe: Admin controls for Live match, Predictions, Polls) */}
-          {activeNav === 'admin' && user?.role === 'admin' && (
-            <div className="space-y-6">
-              <section className="kb-card p-5 sm:p-6">
-                <div className="mb-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Shield className="h-5 w-5 text-kb-accent" aria-hidden="true" />
-                    <h2 className="text-lg font-bold text-kb-text">Admin Control Panel</h2>
-                  </div>
-                  <span className="rounded-full border border-kb-border bg-kb-secondary px-2.5 py-0.5 text-[11px] font-semibold text-kb-text">
-                    Seq #{demoMatch?.currentSeq ?? 0} · Cycle #{demoMatch?.cycleId ?? 1}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={simulating}
-                    onClick={() => handleSimulate('step')}
-                    className="kb-btn-primary text-xs"
-                  >
-                    Step +1 Ball
-                  </button>
-                  <button
-                    type="button"
-                    disabled={simulating}
-                    onClick={() => handleSimulate('start')}
-                    className="kb-btn-secondary text-xs"
-                  >
-                    Start Auto-Simulator
-                  </button>
-                  <button
-                    type="button"
-                    disabled={simulating}
-                    onClick={() => handleSimulate('stop')}
-                    className="kb-btn-secondary text-xs"
-                  >
-                    Stop Auto-Simulator
-                  </button>
-                </div>
-              </section>
-              <PollsPanel
-                polls={polls}
-                user={user}
-                onVote={handleVotePoll}
-                onCreate={handleCreatePoll}
-              />
-            </div>
+          {/* PROFILE */}
+          {activeNav === 'profile' && (
+            <section className="kb-card max-w-xl p-6">
+              <h2 className="text-lg font-bold text-kb-text">Signed in as {user.name}</h2>
+              <p className="mt-1 text-sm text-kb-muted">{user.email}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <span className="rounded-lg border border-kb-border bg-kb-secondary px-3 py-1 text-xs font-semibold uppercase text-kb-text">
+                  Role: {user.role}
+                </span>
+                <span className="rounded-lg border border-kb-border bg-kb-surface px-3 py-1 text-xs text-kb-muted">
+                  Authenticated via Bearer JWT
+                </span>
+              </div>
+              <button type="button" onClick={logout} className="kb-btn-secondary mt-5">
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                Log out
+              </button>
+            </section>
           )}
 
-          {/* PROFILE PAGE */}
-          {activeNav === 'profile' && (
-            loading ? (
-              <div className="kb-card p-8 text-center text-sm text-kb-muted">
-                Checking your session...
-              </div>
-            ) : user ? (
-              <section className="kb-card max-w-xl p-6">
-                <h2 className="text-lg font-bold text-kb-text">Signed in as {user.name}</h2>
-                <p className="mt-1 text-sm text-kb-muted">{user.email}</p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <span className="rounded-lg border border-kb-border bg-kb-secondary px-3 py-1 text-xs font-semibold uppercase text-kb-text">
-                    Role: {user.role}
-                  </span>
-                  <span className="rounded-lg border border-kb-border bg-kb-surface px-3 py-1 text-xs text-kb-muted">
-                    Authenticated via Bearer JWT
-                  </span>
-                </div>
-                <button type="button" onClick={logout} className="kb-btn-secondary mt-5">
-                  <LogOut className="h-4 w-4" aria-hidden="true" />
-                  Log out
-                </button>
-              </section>
-            ) : (
-              <div className="max-w-md">
-                <AuthCard onSuccess={() => setActiveNav('home')} />
-              </div>
-            )
+          {/* ADMIN DASHBOARD */}
+          {activeNav === 'admin' && user?.role === 'admin' && (
+            <AdminDashboard
+              demoMatch={demoMatch}
+              polls={polls}
+              user={user}
+              onSimulate={handleSimulate}
+              simulating={simulating}
+              onCreatePoll={handleCreatePoll}
+              onVotePoll={handleVotePoll}
+            />
           )}
         </main>
       </div>
@@ -1039,7 +1067,7 @@ export default function App() {
         )}
       </nav>
 
-      {/* Floating AI Match Ask Button (Wireframe: bottom-right AI circle) */}
+      {/* Global Persistent Floating AI Match Ask Button */}
       <button
         type="button"
         onClick={() => setAiModalOpen(true)}

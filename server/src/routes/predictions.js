@@ -115,6 +115,41 @@ router.get('/:id/predictions', requireAuth, async (req, res, next) => {
   }
 });
 
+// GET /api/matches/:id/predictions/summary — aggregate actual fan estimates
+router.get('/:id/predictions/summary', async (req, res, next) => {
+  try {
+    const matchId = String(req.params.id).toLowerCase();
+    const match = await Match.findOne({ matchId });
+    const cycleId = match?.cycleId;
+    const filter = { matchId, ...(cycleId ? { cycleId } : {}) };
+    const all = await Prediction.find(filter).lean();
+
+    const midpointMap = { '0-5': 3, '6-10': 8, '11+': 13 };
+    const counts = { '0-5': 0, '6-10': 0, '11+': 0 };
+    let sum = 0;
+
+    for (const p of all) {
+      if (counts[p.bucket] !== undefined) counts[p.bucket] += 1;
+      sum += midpointMap[p.bucket] || 0;
+    }
+
+    const participants = all.length;
+    const averageEstimate = participants > 0 ? Number((sum / participants).toFixed(1)) : null;
+
+    return res.json({
+      summary: {
+        matchId,
+        participants,
+        counts,
+        averageEstimate,
+        label: 'Fan-generated estimate from submitted predictions',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/matches/:id/leaderboard — live rankings
 router.get('/:id/leaderboard', async (req, res, next) => {
   try {

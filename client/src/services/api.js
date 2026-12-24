@@ -91,6 +91,8 @@ export const api = {
     }),
   myPredictions: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/predictions`),
+  predictionSummary: (id) =>
+    apiRequest(`/api/matches/${encodeURIComponent(id)}/predictions/summary`),
   leaderboard: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/leaderboard`),
   chatHistory: (id) =>
@@ -131,4 +133,33 @@ export const api = {
     apiRequest(`/api/matches/${encodeURIComponent(id)}/summaries`),
   insights: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/insights`),
+  // Groups (Squad Zone)
+  groups: (q = '') =>
+    apiRequest(`/api/groups${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  createGroup: (payload) =>
+    apiRequest('/api/groups', { method: 'POST', body: JSON.stringify(payload) }),
+  updateGroup: (id, payload) =>
+    apiRequest(`/api/groups/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  joinGroup: (id) =>
+    apiRequest(`/api/groups/${encodeURIComponent(id)}/join`, { method: 'POST' }),
+  leaveGroup: (id) =>
+    apiRequest(`/api/groups/${encodeURIComponent(id)}/leave`, { method: 'POST' }),
+  removeGroupMember: (id, userId) =>
+    apiRequest(`/api/groups/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+  groupMessages: (id) =>
+    apiRequest(`/api/groups/${encodeURIComponent(id)}/messages`),
+  sendGroupMessage: (id, text) =>
+    apiRequest(`/api/groups/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  // Admin Dashboard
+  adminOverview: () => apiRequest('/api/admin/overview'),
+  adminUsers: () => apiRequest('/api/admin/users'),
+  adminSetUserRole: (id, role) =>
+    apiRequest(`/api/admin/users/${encodeURIComponent(id)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  adminChat: () => apiRequest('/api/admin/chat'),
+  adminDeleteChat: (id) =>
+    apiRequest(`/api/admin/chat/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminClosePoll: (id) =>
+    apiRequest(`/api/admin/polls/${encodeURIComponent(id)}/close`, { method: 'PATCH' }),
+  adminAiStatus: () => apiRequest('/api/admin/ai-status'),
+  adminLogs: () => apiRequest('/api/admin/logs'),
 };

@@ -4,6 +4,14 @@
   "description": "Mobile-first live cricket scores, fan predictions, chat and AI insights.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0d1f",
-  "theme_color": "#6c5ce7"
+  "background_color": "#F7F2E8",
+  "theme_color": "#164B35",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

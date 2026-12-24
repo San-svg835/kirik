@@ -1,17 +1,17 @@
 import { useState } from 'react';
-import { BarChart3, TrendingUp } from 'lucide-react';
+import { BarChart3 } from 'lucide-react';
 
 function LineChart({ title, series, yKey, strokeVar = 'var(--kb-primary)', yLabel = '' }) {
   if (!series || series.length === 0) {
     return (
       <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-center text-xs text-kb-muted">
-        Insufficient data for {title}.
+        Analysis will become available as match data is collected.
       </div>
     );
   }
 
   const width = 420;
-  const height = 160;
+  const height = 150;
   const pad = 26;
   const maxVal = Math.max(1, ...series.map((d) => Number(d[yKey] || 0)));
   const xStep = series.length > 1 ? (width - pad * 2) / (series.length - 1) : 0;
@@ -46,9 +46,44 @@ function LineChart({ title, series, yKey, strokeVar = 'var(--kb-primary)', yLabe
   );
 }
 
-export function ScorecardPanel({ scorecard }) {
+function BarChart({ title, series, yKey, fillVar = 'var(--kb-accent)' }) {
+  if (!series || series.length === 0) {
+    return (
+      <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-center text-xs text-kb-muted">
+        Analysis will become available as match data is collected.
+      </div>
+    );
+  }
+  const maxVal = Math.max(1, ...series.map((d) => Number(d[yKey] || 0)));
+
+  return (
+    <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
+      <div className="mb-2 flex items-center justify-between text-xs">
+        <span className="font-semibold text-kb-text">{title}</span>
+        <span className="text-[11px] text-kb-muted">Per over</span>
+      </div>
+      <div className="flex h-32 items-end gap-1 pt-2">
+        {series.slice(-15).map((d) => {
+          const pct = Math.max(6, Math.round((Number(d[yKey] || 0) / maxVal) * 100));
+          return (
+            <div key={d.over} className="flex flex-1 flex-col items-center gap-1">
+              <div
+                title={`Over ${d.displayOver}: ${d[yKey]} runs`}
+                className="w-full rounded-t"
+                style={{ height: `${pct}%`, backgroundColor: fillVar }}
+              />
+              <span className="text-[9px] text-kb-muted">{d.displayOver}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function ScorecardPanel({ scorecard, mode = 'all' }) {
   const [selectedInnings, setSelectedInnings] = useState(0);
-  const [tab, setTab] = useState('scorecard');
+  const [tab, setTab] = useState(mode === 'analysis' ? 'charts' : 'scorecard');
 
   const inningsList = scorecard?.innings || [];
   const current = inningsList[selectedInnings] || inningsList[0] || null;
@@ -56,17 +91,45 @@ export function ScorecardPanel({ scorecard }) {
   if (!current) {
     return (
       <section className="kb-card p-6 text-center text-sm text-kb-muted">
-        Insufficient data — scorecard will appear once deliveries are recorded.
+        Analysis and scorecard will become available as match data is collected.
       </section>
     );
   }
 
+  // Derive real boundary & dot-ball stats from stored batting/over data
+  const totalFours = current.batting.reduce((s, b) => s + (b.fours || 0), 0);
+  const totalSixes = current.batting.reduce((s, b) => s + (b.sixes || 0), 0);
+  const totalDotBalls = current.overByOver.reduce(
+    (s, o) => s + o.balls.filter((b) => b === '0').length,
+    0
+  );
+
+  const visibleTabs =
+    mode === 'analysis'
+      ? [{ id: 'charts', label: 'Match Graphs & Breakdown' }]
+      : mode === 'scorecard'
+        ? [
+            { id: 'scorecard', label: 'Batting & Bowling' },
+            { id: 'partnerships', label: 'Partnerships & FoW' },
+            { id: 'overs', label: 'Over-by-Over' },
+          ]
+        : [
+            { id: 'scorecard', label: 'Scorecard' },
+            { id: 'partnerships', label: 'Partnerships & FoW' },
+            { id: 'overs', label: 'Over-by-Over' },
+            { id: 'charts', label: 'Analysis' },
+          ];
+
+  const activeTab = visibleTabs.some((t) => t.id === tab) ? tab : visibleTabs[0].id;
+
   return (
-    <section className="kb-card p-5 sm:p-6" aria-label="Scorecards and analytics">
+    <section className="kb-card p-5 sm:p-6" aria-label="Scorecard and analysis">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <BarChart3 className="h-5 w-5 text-kb-primary" aria-hidden="true" />
-          <h3 className="text-base font-bold text-kb-text sm:text-lg">Scorecard & Analysis</h3>
+          <h3 className="text-base font-bold text-kb-text sm:text-lg">
+            {mode === 'analysis' ? 'Match Performance Analysis' : 'Scorecard'}
+          </h3>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {inningsList.map((inn, idx) => (
@@ -86,30 +149,26 @@ export function ScorecardPanel({ scorecard }) {
         </div>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-1.5 border-b border-kb-border pb-2.5">
-        {[
-          { id: 'scorecard', label: 'Scorecard' },
-          { id: 'partnerships', label: 'Partnerships & FoW' },
-          { id: 'overs', label: 'Over-by-Over' },
-          { id: 'charts', label: 'Charts' },
-          { id: 'locations', label: 'Wagon & Pitch' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-              tab === t.id
-                ? 'bg-kb-secondary text-kb-text border border-kb-primary/40 font-semibold'
-                : 'text-kb-muted hover:text-kb-text'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {visibleTabs.length > 1 && (
+        <div className="mb-4 flex flex-wrap gap-1.5 border-b border-kb-border pb-2.5">
+          {visibleTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                activeTab === t.id
+                  ? 'border border-kb-primary/40 bg-kb-secondary font-semibold text-kb-text'
+                  : 'text-kb-muted hover:text-kb-text'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {tab === 'scorecard' && (
+      {activeTab === 'scorecard' && (
         <div className="space-y-5">
           <div className="overflow-x-auto">
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-kb-muted">
@@ -177,32 +236,28 @@ export function ScorecardPanel({ scorecard }) {
         </div>
       )}
 
-      {tab === 'partnerships' && (
+      {activeTab === 'partnerships' && (
         <div className="grid gap-4 md:grid-cols-2">
           <div>
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-kb-muted">
               Partnerships
             </h4>
-            {current.partnerships.length === 0 ? (
-              <p className="text-xs text-kb-muted">Insufficient data.</p>
-            ) : (
-              <ul className="space-y-2 text-xs">
-                {current.partnerships.map((p) => (
-                  <li
-                    key={`p-${p.wicketNumber}`}
-                    className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface px-3 py-2"
-                  >
-                    <span className="text-kb-text">
-                      {p.wicketNumber}w · {p.batters.join(' & ')}
-                      {p.active ? ' *' : ''}
-                    </span>
-                    <span className="font-semibold text-kb-primary">
-                      {p.runs} ({p.balls})
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="space-y-2 text-xs">
+              {current.partnerships.map((p) => (
+                <li
+                  key={`p-${p.wicketNumber}`}
+                  className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface px-3 py-2"
+                >
+                  <span className="text-kb-text">
+                    {p.wicketNumber}w · {p.batters.join(' & ')}
+                    {p.active ? ' *' : ''}
+                  </span>
+                  <span className="font-semibold text-kb-primary">
+                    {p.runs} ({p.balls})
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
           <div>
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-kb-muted">
@@ -232,7 +287,7 @@ export function ScorecardPanel({ scorecard }) {
         </div>
       )}
 
-      {tab === 'overs' && (
+      {activeTab === 'overs' && (
         <div className="space-y-2">
           {current.overByOver.map((ov) => (
             <div
@@ -264,56 +319,70 @@ export function ScorecardPanel({ scorecard }) {
         </div>
       )}
 
-      {tab === 'charts' && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <LineChart
-            title="Run Rate by Over"
-            series={current.runRateSeries}
-            yKey="runRate"
-            strokeVar="var(--kb-primary)"
-            yLabel="RPO"
-          />
-          <LineChart
-            title="Worm Chart (Cumulative Runs)"
-            series={current.wormSeries}
-            yKey="runs"
-            strokeVar="var(--kb-accent)"
-            yLabel="runs"
-          />
-        </div>
-      )}
-
-      {tab === 'locations' && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-kb-text">
-              <TrendingUp className="h-4 w-4 text-kb-primary" />
-              Wagon Wheel
-            </div>
-            {current.locationData.hasWagonWheelData ? (
-              <p className="text-kb-muted">
-                {current.locationData.wagonWheelPoints.length} shot coordinates recorded.
-              </p>
-            ) : (
-              <p className="text-kb-muted">
-                Insufficient data — no ball-location coordinates are stored for this match.
-              </p>
-            )}
+      {activeTab === 'charts' && (
+        <div className="space-y-5">
+          {/* 9 Real Analysis Visuals (No Wagon Wheel / Pitch Map) */}
+          <div className="grid gap-4 md:grid-cols-2">
+            <LineChart
+              title="1. Scoring Progression (Run Rate by Over)"
+              series={current.runRateSeries}
+              yKey="runRate"
+              strokeVar="var(--kb-primary)"
+              yLabel="RPO"
+            />
+            <LineChart
+              title="2. Cumulative Runs (Worm Chart)"
+              series={current.wormSeries}
+              yKey="runs"
+              strokeVar="var(--kb-accent)"
+              yLabel="runs"
+            />
+            <BarChart
+              title="3. Runs Per Over (Bar Chart)"
+              series={current.overByOver}
+              yKey="runs"
+              fillVar="var(--kb-primary)"
+            />
+            <BarChart
+              title="4. Wickets Per Over"
+              series={current.overByOver}
+              yKey="wickets"
+              fillVar="var(--kb-danger)"
+            />
           </div>
-          <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-kb-text">
-              <TrendingUp className="h-4 w-4 text-kb-primary" />
-              Pitch Map
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+            <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
+              <p className="text-kb-muted">5. Boundaries Analysis</p>
+              <p className="mt-1 text-lg font-extrabold text-kb-text">
+                {totalFours} <span className="text-xs font-normal text-kb-muted">4s</span> · {totalSixes}{' '}
+                <span className="text-xs font-normal text-kb-muted">6s</span>
+              </p>
             </div>
-            {current.locationData.hasPitchMapData ? (
-              <p className="text-kb-muted">
-                {current.locationData.pitchMapPoints.length} pitch coordinates recorded.
+            <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
+              <p className="text-kb-muted">6. Dot-Ball Statistics</p>
+              <p className="mt-1 text-lg font-extrabold text-kb-text">
+                {totalDotBalls}{' '}
+                <span className="text-xs font-normal text-kb-muted">
+                  / {current.total.legalBalls} legal balls
+                </span>
               </p>
-            ) : (
-              <p className="text-kb-muted">
-                Insufficient data — no pitch-landing coordinates are stored for this match.
+            </div>
+            <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
+              <p className="text-kb-muted">7. Extras Analysis</p>
+              <p className="mt-1 text-lg font-extrabold text-kb-text">
+                {current.total.extras.total}{' '}
+                <span className="text-xs font-normal text-kb-muted">
+                  (Wd {current.total.extras.wides}, Nb {current.total.extras.noBalls})
+                </span>
               </p>
-            )}
+            </div>
+            <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
+              <p className="text-kb-muted">8. Team Comparison</p>
+              <p className="mt-1 text-xs font-bold text-kb-primary">
+                {inningsList.map((i) => `${i.battingTeam} ${i.total.runs}/${i.total.wickets}`).join(' vs ')}
+              </p>
+            </div>
           </div>
         </div>
       )}

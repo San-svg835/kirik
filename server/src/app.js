@@ -9,6 +9,8 @@ import chatRouter from './routes/chat.js';
 import pollsRouter from './routes/polls.js';
 import aiRouter from './routes/ai.js';
 import directoryRouter from './routes/directory.js';
+import groupsRouter from './routes/groups.js';
+import adminRouter from './routes/admin.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 export function createApp() {
@@ -41,6 +43,8 @@ export function createApp() {
   app.use('/api/matches', pollsRouter);
   app.use('/api/matches', aiRouter);
   app.use('/api/directory', directoryRouter);
+  app.use('/api/groups', groupsRouter);
+  app.use('/api/admin', adminRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
