@@ -50,21 +50,21 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
     <section className="kb-card p-5 sm:p-6" aria-label="Live fan polls">
       <div className="mb-4 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BarChart3 className="h-5 w-5 text-violet-400" aria-hidden="true" />
-          <h3 className="text-base font-bold text-white">Live Polls</h3>
+          <BarChart3 className="h-5 w-5 text-kb-accent" aria-hidden="true" />
+          <h3 className="text-base font-bold text-kb-text">Live Polls</h3>
         </div>
-        <span className="text-[11px] text-kb-muted">For fun · No leaderboard points</span>
+        <span className="text-[11px] text-kb-muted">For fun · No points</span>
       </div>
 
       {error && (
-        <p role="alert" className="mb-3 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+        <p role="alert" className="mb-3 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-kb-danger">
           {error}
         </p>
       )}
 
       {user?.role === 'admin' && onCreate && (
-        <form onSubmit={handleCreate} className="mb-4 space-y-2 rounded-xl border border-kb-border/60 bg-kb-bg/50 p-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+        <form onSubmit={handleCreate} className="mb-4 space-y-2 rounded-xl border border-kb-border bg-kb-surface p-3">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-kb-primary">
             Admin: New Poll
           </p>
           <input
@@ -101,7 +101,7 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
       )}
 
       {polls.length === 0 ? (
-        <p className="rounded-xl border border-kb-border/50 bg-kb-bg/40 p-4 text-center text-xs text-kb-muted">
+        <p className="rounded-xl border border-kb-border bg-kb-surface p-4 text-center text-xs text-kb-muted">
           No active polls right now.
         </p>
       ) : (
@@ -112,15 +112,15 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
             return (
               <div
                 key={poll.id}
-                className="rounded-xl border border-kb-border/60 bg-kb-bg/60 p-4"
+                className="rounded-xl border border-kb-border bg-kb-surface p-4"
               >
                 <div className="mb-2.5 flex items-start justify-between gap-2">
-                  <p className="text-sm font-semibold text-white">{poll.question}</p>
+                  <p className="text-sm font-semibold text-kb-text">{poll.question}</p>
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                       isClosed
-                        ? 'bg-kb-surface text-kb-muted'
-                        : 'bg-emerald-500/15 text-emerald-300'
+                        ? 'border-kb-border bg-kb-card text-kb-muted'
+                        : 'border-kb-primary/30 bg-kb-secondary text-kb-text'
                     }`}
                   >
                     {isClosed ? <Lock className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
@@ -139,12 +139,12 @@ export function PollsPanel({ polls = [], user, onVote, onCreate }) {
                         onClick={() => handleVote(poll.id, opt.id)}
                         className={`relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs transition ${
                           chosen
-                            ? 'border-violet-400 text-white'
-                            : 'border-kb-border/70 text-kb-text hover:border-violet-500/60'
+                            ? 'border-kb-primary text-kb-text font-semibold'
+                            : 'border-kb-border bg-kb-card text-kb-text hover:border-kb-primary'
                         } disabled:cursor-default`}
                       >
                         <div
-                          className="absolute inset-y-0 left-0 bg-violet-600/25 transition-all"
+                          className="absolute inset-y-0 left-0 bg-kb-secondary transition-all"
                           style={{ width: `${pct}%` }}
                         />
                         <div className="relative flex items-center justify-between gap-2">

@@ -52,11 +52,11 @@ export function ChatRoom({
     <section className="kb-card flex flex-col p-5 sm:p-6" aria-label="Match chat room">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <MessageSquare className="h-5 w-5 text-violet-400" aria-hidden="true" />
-          <h3 className="text-base font-bold text-white sm:text-lg">Fan Zone Chat</h3>
+          <MessageSquare className="h-5 w-5 text-kb-primary" aria-hidden="true" />
+          <h3 className="text-base font-bold text-kb-text sm:text-lg">Fan Chat</h3>
         </div>
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+          <span className="inline-flex items-center gap-1 rounded-full border border-kb-border bg-kb-secondary px-2.5 py-0.5 text-[11px] font-semibold text-kb-text">
             <Users className="h-3 w-3" aria-hidden="true" />
             {onlineCount} online
           </span>
@@ -66,23 +66,22 @@ export function ChatRoom({
         </div>
       </div>
 
-      {/* Admin-pinned announcements */}
       {pinnedAnnouncements.length > 0 && (
         <div className="mb-3 space-y-1.5">
           {pinnedAnnouncements.slice(-2).map((pin) => (
             <div
               key={`pin-${pin.id}`}
-              className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+              className="flex items-center justify-between gap-2 rounded-xl border border-kb-accent/50 bg-kb-surface px-3 py-2 text-xs text-kb-text"
             >
               <span className="flex items-center gap-2">
-                <Pin className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <Pin className="h-3.5 w-3.5 shrink-0 text-kb-accent" aria-hidden="true" />
                 <strong>{pin.userName}:</strong> {pin.text}
               </span>
               {user?.role === 'admin' && onPin && (
                 <button
                   type="button"
                   onClick={() => onPin(pin.id, false)}
-                  className="text-[10px] underline hover:text-white"
+                  className="text-[10px] font-semibold text-kb-accent underline"
                 >
                   Unpin
                 </button>
@@ -92,10 +91,9 @@ export function ChatRoom({
         </div>
       )}
 
-      {/* Messages list */}
       <div
         ref={listRef}
-        className="mb-3 max-h-80 min-h-[180px] flex-1 space-y-2.5 overflow-y-auto rounded-2xl border border-kb-border/60 bg-kb-bg/60 p-3.5"
+        className="mb-3 max-h-80 min-h-[180px] flex-1 space-y-2.5 overflow-y-auto rounded-xl border border-kb-border bg-kb-surface p-3.5"
         role="log"
         aria-live="polite"
       >
@@ -120,7 +118,7 @@ export function ChatRoom({
                     className="h-7 w-7 shrink-0 rounded-full object-cover"
                   />
                 ) : (
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-xs font-bold text-white">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-kb-primary text-xs font-bold text-kb-primary-fg">
                     {initials}
                   </span>
                 )}
@@ -128,19 +126,19 @@ export function ChatRoom({
                   <div
                     className={`rounded-2xl px-3.5 py-2 text-xs ${
                       isMine
-                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white'
-                        : 'border border-kb-border/60 bg-kb-surface text-kb-text'
+                        ? 'bg-kb-primary text-kb-primary-fg'
+                        : 'border border-kb-border bg-kb-card text-kb-text'
                     }`}
                   >
                     <div className="mb-0.5 flex items-center gap-2">
-                      <span className="font-semibold opacity-90">{msg.userName}</span>
+                      <span className="font-semibold opacity-95">{msg.userName}</span>
                       {msg.isAnnouncement && (
-                        <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold uppercase text-amber-300">
+                        <span className="rounded bg-kb-accent px-1.5 py-0.5 text-[9px] font-bold uppercase text-kb-accent-fg">
                           Announcement
                         </span>
                       )}
                       {msg.createdAt && (
-                        <span className="text-[10px] opacity-60">
+                        <span className="text-[10px] opacity-70">
                           {new Date(msg.createdAt).toLocaleTimeString([], {
                             hour: '2-digit',
                             minute: '2-digit',
@@ -149,14 +147,13 @@ export function ChatRoom({
                       )}
                     </div>
                     {parent && (
-                      <p className="mb-1 truncate rounded bg-black/20 px-2 py-0.5 text-[10px] opacity-80">
+                      <p className="mb-1 truncate rounded border border-kb-border/40 bg-black/10 px-2 py-0.5 text-[10px] opacity-85">
                         Replying to {parent.userName}: {parent.text}
                       </p>
                     )}
                     <p className="break-words leading-relaxed">{msg.text}</p>
                   </div>
 
-                  {/* Reaction chips & actions */}
                   <div className={`flex flex-wrap items-center gap-1 ${isMine ? 'justify-end' : ''}`}>
                     {(msg.reactions || []).map((r) => (
                       <button
@@ -164,7 +161,7 @@ export function ChatRoom({
                         type="button"
                         disabled={!user}
                         onClick={() => onReact?.(msg.id, r.emoji)}
-                        className="rounded-full border border-kb-border/70 bg-kb-surface px-1.5 py-0.5 text-[10px] text-kb-text hover:border-violet-400"
+                        className="rounded-full border border-kb-border bg-kb-card px-1.5 py-0.5 text-[10px] text-kb-text hover:border-kb-primary"
                       >
                         {r.emoji} {r.userIds?.length || 0}
                       </button>
@@ -177,7 +174,7 @@ export function ChatRoom({
                             type="button"
                             aria-label={`React with ${emoji}`}
                             onClick={() => onReact?.(msg.id, emoji)}
-                            className="rounded px-1 text-[11px] opacity-60 hover:opacity-100"
+                            className="rounded px-1 text-[11px] opacity-65 hover:opacity-100"
                           >
                             {emoji}
                           </button>
@@ -185,7 +182,7 @@ export function ChatRoom({
                         <button
                           type="button"
                           onClick={() => setReplyTarget(msg)}
-                          className="inline-flex items-center gap-0.5 rounded px-1 text-[10px] text-kb-muted hover:text-white"
+                          className="inline-flex items-center gap-0.5 rounded px-1 text-[10px] text-kb-muted hover:text-kb-text"
                         >
                           <Reply className="h-3 w-3" aria-hidden="true" />
                           Reply
@@ -194,7 +191,7 @@ export function ChatRoom({
                           <button
                             type="button"
                             onClick={() => onPin(msg.id, !msg.isPinned)}
-                            className="inline-flex items-center gap-0.5 rounded px-1 text-[10px] text-amber-300/80 hover:text-amber-200"
+                            className="inline-flex items-center gap-0.5 rounded px-1 text-[10px] text-kb-accent hover:underline"
                           >
                             <Pin className="h-3 w-3" aria-hidden="true" />
                             {msg.isPinned ? 'Unpin' : 'Pin'}
@@ -210,15 +207,14 @@ export function ChatRoom({
         )}
       </div>
 
-      {/* Input / error */}
       {!user ? (
-        <div className="rounded-xl border border-kb-border bg-kb-bg/60 p-3 text-center text-xs text-kb-muted">
+        <div className="rounded-xl border border-kb-border bg-kb-surface p-3 text-center text-xs text-kb-muted">
           Sign in to join the live chat room.
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-2">
           {replyTarget && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-[11px] text-violet-200">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-kb-border bg-kb-secondary px-3 py-1.5 text-[11px] text-kb-text">
               <span className="truncate">
                 Replying to <strong>{replyTarget.userName}</strong>: {replyTarget.text}
               </span>
@@ -226,7 +222,7 @@ export function ChatRoom({
                 type="button"
                 aria-label="Cancel reply"
                 onClick={() => setReplyTarget(null)}
-                className="text-kb-muted hover:text-white"
+                className="text-kb-muted hover:text-kb-text"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -235,14 +231,14 @@ export function ChatRoom({
           {error && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+              className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-kb-danger"
             >
               <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
           {user.role === 'admin' && (
-            <label className="flex items-center gap-2 text-[11px] text-amber-200">
+            <label className="flex items-center gap-2 text-[11px] text-kb-muted">
               <input
                 type="checkbox"
                 checked={asAnnouncement}

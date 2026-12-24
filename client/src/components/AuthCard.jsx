@@ -32,24 +32,20 @@ export function AuthCard({ onSuccess }) {
 
   return (
     <section
-      className="kb-card mx-auto w-full max-w-md p-6 sm:p-7"
+      className="kb-card w-full p-6"
       aria-labelledby="auth-heading"
     >
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h2 id="auth-heading" className="text-xl font-bold text-white">
-            {mode === 'login' ? 'Welcome back' : 'Create fan account'}
-          </h2>
-          <p className="mt-1 text-sm text-kb-muted">
-            {mode === 'login'
-              ? 'Sign in to predict overs, chat live, and ask the match.'
-              : 'Join Krikbuzz Live — new accounts start as fan role.'}
-          </p>
-        </div>
+      <div className="mb-5">
+        <h2 id="auth-heading" className="text-xl font-bold text-kb-text">
+          {mode === 'login' ? 'Sign in to Krikbuzz' : 'Create fan account'}
+        </h2>
+        <p className="mt-1 text-xs text-kb-muted">
+          Sign in to watch live analysis, predict overs & join the fan zone.
+        </p>
       </div>
 
       <div
-        className="mb-5 grid grid-cols-2 rounded-xl border border-kb-border bg-kb-bg/60 p-1"
+        className="mb-5 grid grid-cols-2 rounded-xl border border-kb-border bg-kb-surface p-1"
         role="tablist"
         aria-label="Authentication mode"
       >
@@ -63,8 +59,8 @@ export function AuthCard({ onSuccess }) {
           }}
           className={`rounded-lg py-2 text-sm font-semibold transition ${
             mode === 'login'
-              ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-glow'
-              : 'text-kb-muted hover:text-white'
+              ? 'bg-kb-primary text-kb-primary-fg'
+              : 'text-kb-muted hover:text-kb-text'
           }`}
         >
           Log in
@@ -79,8 +75,8 @@ export function AuthCard({ onSuccess }) {
           }}
           className={`rounded-lg py-2 text-sm font-semibold transition ${
             mode === 'signup'
-              ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-glow'
-              : 'text-kb-muted hover:text-white'
+              ? 'bg-kb-primary text-kb-primary-fg'
+              : 'text-kb-muted hover:text-kb-text'
           }`}
         >
           Sign up
@@ -150,7 +146,7 @@ export function AuthCard({ onSuccess }) {
               type="button"
               onClick={() => setShowPassword((v) => !v)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-kb-muted hover:text-white"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-kb-muted hover:text-kb-text"
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -160,7 +156,7 @@ export function AuthCard({ onSuccess }) {
         {formError && (
           <div
             role="alert"
-            className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300"
+            className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-kb-danger"
           >
             {formError}
           </div>

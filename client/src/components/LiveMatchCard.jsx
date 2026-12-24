@@ -1,14 +1,20 @@
-import { Flame, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 
 function ballBadge(ball) {
-  if (ball.isWicket) return { label: 'W', cls: 'bg-red-500/25 text-red-300 border-red-500/50' };
-  if (ball.extras?.type === 'wide') return { label: `${ball.runs}Wd`, cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-  if (ball.extras?.type === 'noball') return { label: `${ball.runs}Nb`, cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-  if (ball.extras?.type === 'bye' || ball.extras?.type === 'legbye') {
-    return { label: `${ball.runs}${ball.extras.type === 'bye' ? 'B' : 'LB'}`, cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
+  if (ball.isWicket) return { label: 'W', cls: 'bg-red-500/15 text-kb-danger border-red-500/40' };
+  if (ball.extras?.type === 'wide' || ball.extras?.type === 'noball') {
+    const suffix = ball.extras.type === 'wide' ? 'Wd' : 'Nb';
+    return { label: `${ball.runs}${suffix}`, cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40' };
   }
-  if (ball.runsOffBat === 6) return { label: '6', cls: 'bg-violet-500/30 text-violet-200 border-violet-400/60' };
-  if (ball.runsOffBat === 4) return { label: '4', cls: 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50' };
+  if (ball.extras?.type === 'bye' || ball.extras?.type === 'legbye') {
+    return {
+      label: `${ball.runs}${ball.extras.type === 'bye' ? 'B' : 'LB'}`,
+      cls: 'bg-kb-secondary text-kb-text border-kb-border',
+    };
+  }
+  if (ball.runsOffBat === 6 || ball.runsOffBat === 4) {
+    return { label: String(ball.runsOffBat), cls: 'bg-kb-primary text-kb-primary-fg border-kb-primary' };
+  }
   return { label: String(ball.runsOffBat), cls: 'bg-kb-surface text-kb-text border-kb-border' };
 }
 
@@ -16,12 +22,12 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
   const inn1 = match?.scores?.find((s) => s.innings === 1);
   const inn2 = match?.scores?.find((s) => s.innings === 2);
   const activeScore = match?.innings === 2 ? inn2 || inn1 : inn1;
-  const recentBalls = [...balls].slice(-10).reverse();
+  const recentBalls = [...balls].slice(-12).reverse();
 
   if (!match) {
     return (
       <div className="kb-card p-6 text-center text-sm text-kb-muted">
-        No live match data available yet. Connect MongoDB and start the server to begin the demo simulator.
+        No live match data available yet.
       </div>
     );
   }
@@ -32,37 +38,38 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
 
   return (
     <section className="kb-card p-5 sm:p-6" aria-label="Live match scoreboard">
-      {/* Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Flame className="h-5 w-5 text-amber-400" aria-hidden="true" />
-          <h3 className="text-base font-bold text-white sm:text-lg">Live Match</h3>
-          <span className="rounded-md bg-kb-live px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-kb-live px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">
+            <span className="h-1.5 w-1.5 rounded-full bg-white" />
             LIVE
           </span>
+          <h2 className="text-base font-bold text-kb-text sm:text-lg">{match.title}</h2>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-full border border-kb-border bg-kb-surface px-3 py-1 text-xs font-medium text-kb-muted">
+        <div className="flex items-center gap-2 text-xs text-kb-muted">
+          <span className="rounded-full border border-kb-border bg-kb-surface px-3 py-1 font-medium">
             {match.competition}
           </span>
           {match.isSampleData && (
-            <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-violet-300">
+            <span className="rounded-full border border-kb-border bg-kb-secondary px-2.5 py-1 text-[10px] font-semibold uppercase text-kb-text">
               Demo
             </span>
           )}
         </div>
       </div>
 
-      {/* Scores grid */}
-      <div className="grid items-center gap-4 rounded-2xl border border-kb-border/60 bg-kb-bg/60 p-4 sm:grid-cols-3">
+      {/* Main Scoreboard matching wireframe */}
+      <div className="grid items-center gap-4 rounded-xl border border-kb-border bg-kb-surface p-4 sm:grid-cols-3">
         {/* Team A */}
-        <div className="flex items-center gap-3 sm:justify-start">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full border border-kb-border bg-kb-surface text-2xl">
+        <div className="flex items-center gap-3">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-kb-border bg-kb-card text-2xl">
             {match.teamA?.flag || '🏏'}
           </span>
           <div>
-            <p className="text-xs font-semibold text-kb-muted">{match.teamA?.name}</p>
-            <p className="text-2xl font-extrabold text-white">
+            <p className="text-xs font-semibold uppercase tracking-wide text-kb-muted">
+              {match.teamA?.name}
+            </p>
+            <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
               {inn1 ? `${inn1.runs}/${inn1.wickets}` : '0/0'}
             </p>
             <p className="text-xs text-kb-muted">
@@ -71,10 +78,10 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
           </div>
         </div>
 
-        {/* Center status */}
+        {/* Center target / status */}
         <div className="text-center">
-          <span className="text-xs font-bold uppercase tracking-widest text-kb-muted">vs</span>
-          <p className="mt-1 text-sm font-semibold text-violet-200">{match.statusText}</p>
+          <span className="text-xs font-bold uppercase tracking-widest text-kb-muted">VS</span>
+          <p className="mt-1 text-sm font-bold text-kb-accent">{match.statusText}</p>
           <p className="mt-1 text-[11px] text-kb-muted">
             Cycle #{match.cycleId} · Seq #{match.currentSeq}
           </p>
@@ -82,12 +89,14 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
 
         {/* Team B */}
         <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-right">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full border border-kb-border bg-kb-surface text-2xl">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full border border-kb-border bg-kb-card text-2xl">
             {match.teamB?.flag || '🏏'}
           </span>
           <div>
-            <p className="text-xs font-semibold text-kb-muted">{match.teamB?.name}</p>
-            <p className="text-2xl font-extrabold text-white">
+            <p className="text-xs font-semibold uppercase tracking-wide text-kb-muted">
+              {match.teamB?.name}
+            </p>
+            <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
               {inn2 ? `${inn2.runs}/${inn2.wickets}` : 'Yet to bat'}
             </p>
             {inn2 && (
@@ -99,11 +108,11 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
         </div>
       </div>
 
-      {/* Over progress bar */}
+      {/* Over progress */}
       <div className="mt-4">
-        <div className="h-2 w-full overflow-hidden rounded-full bg-kb-surface">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-kb-surface border border-kb-border">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-300"
+            className="h-full bg-kb-primary transition-all duration-300"
             style={{ width: `${oversProgress}%` }}
           />
         </div>
@@ -121,12 +130,12 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
         </div>
       </div>
 
-      {/* Recent ball chips */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+      {/* Recent ball chips + Admin step */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5" aria-label="Recent deliveries">
           <span className="mr-1 text-xs font-medium text-kb-muted">Recent:</span>
           {recentBalls.length === 0 ? (
-            <span className="text-xs text-kb-muted/70">Waiting for first ball...</span>
+            <span className="text-xs text-kb-muted">Waiting for first ball...</span>
           ) : (
             recentBalls.map((ball) => {
               const badge = ballBadge(ball);
@@ -148,7 +157,7 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
             type="button"
             disabled={simulating}
             onClick={() => onSimulate('step')}
-            className="kb-btn-primary px-3 py-1.5 text-xs"
+            className="kb-btn-accent px-3 py-1.5 text-xs"
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             {simulating ? 'Simulating...' : 'Simulate Next Ball'}
@@ -156,43 +165,43 @@ export function LiveMatchCard({ match, balls = [], isAdmin = false, onSimulate, 
         )}
       </div>
 
-      {/* Latest deliveries feed */}
+      {/* Ball-by-Ball Commentary Feed */}
       {recentBalls.length > 0 && (
-        <div className="mt-5 space-y-2 border-t border-kb-border/60 pt-4">
+        <div className="mt-5 space-y-2 border-t border-kb-border pt-4">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-kb-muted">
-            Ball-by-Ball Feed
+            Commentary AI & Ball-by-Ball Feed
           </h4>
-          <ul className="max-h-60 space-y-2 overflow-y-auto pr-1">
+          <ul className="max-h-64 space-y-2 overflow-y-auto pr-1">
             {recentBalls.map((ball) => {
               const badge = ballBadge(ball);
               return (
                 <li
                   key={ball.seq}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-kb-border/50 bg-kb-bg/50 px-3 py-2 text-xs"
+                  className="flex items-start justify-between gap-3 rounded-xl border border-kb-border bg-kb-surface px-3.5 py-2.5 text-xs"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 items-start gap-2.5">
                     <span
                       className={`inline-flex h-7 min-w-[2rem] shrink-0 items-center justify-center rounded-lg border px-1.5 font-bold ${badge.cls}`}
                     >
                       {badge.label}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-white">
+                      <p className="truncate font-semibold text-kb-text">
                         {ball.bowler} to {ball.batter}
                       </p>
                       <p className="text-[11px] text-kb-muted">
-                        Seq #{ball.seq} · Ov {ball.over}.{ball.ballInOver}
+                        Ov {ball.over}.{ball.ballInOver} · Seq #{ball.seq}
                         {!ball.isLegal ? ' (illegal)' : ''}
                         {ball.isWicket && ball.wicket ? ` · OUT (${ball.wicket.kind})` : ''}
                       </p>
                       {ball.commentary && (
-                        <p className="mt-1 text-xs leading-snug text-violet-200/90">
+                        <p className="mt-1 text-xs leading-snug text-kb-text">
                           {ball.commentary}
                         </p>
                       )}
                     </div>
                   </div>
-                  <span className="shrink-0 font-mono text-xs font-semibold text-violet-300">
+                  <span className="shrink-0 font-mono text-xs font-bold text-kb-primary">
                     {ball.scoreboard?.runs}/{ball.scoreboard?.wickets}
                   </span>
                 </li>

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { BarChart3, TrendingUp } from 'lucide-react';
 
-function LineChart({ title, series, yKey, color = '#8b5cf6', yLabel = '' }) {
+function LineChart({ title, series, yKey, strokeVar = 'var(--kb-primary)', yLabel = '' }) {
   if (!series || series.length === 0) {
     return (
-      <div className="rounded-xl border border-kb-border/60 bg-kb-bg/50 p-4 text-center text-xs text-kb-muted">
+      <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-center text-xs text-kb-muted">
         Insufficient data for {title}.
       </div>
     );
@@ -25,21 +25,21 @@ function LineChart({ title, series, yKey, color = '#8b5cf6', yLabel = '' }) {
     .join(' ');
 
   return (
-    <div className="rounded-xl border border-kb-border/60 bg-kb-bg/50 p-3.5">
+    <div className="rounded-xl border border-kb-border bg-kb-surface p-3.5">
       <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="font-semibold text-white">{title}</span>
+        <span className="font-semibold text-kb-text">{title}</span>
         <span className="text-[11px] text-kb-muted">
           Max: {maxVal} {yLabel}
         </span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="h-36 w-full" role="img" aria-label={title}>
-        <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} stroke="#334155" strokeWidth="1" />
-        <line x1={pad} y1={pad} x2={pad} y2={height - pad} stroke="#334155" strokeWidth="1" />
-        <polyline fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" points={points} />
+        <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} stroke="var(--kb-border)" strokeWidth="1" />
+        <line x1={pad} y1={pad} x2={pad} y2={height - pad} stroke="var(--kb-border)" strokeWidth="1" />
+        <polyline fill="none" stroke={strokeVar} strokeWidth="2.5" strokeLinejoin="round" points={points} />
         {series.map((d, i) => {
           const x = pad + (series.length > 1 ? i * xStep : (width - pad * 2) / 2);
           const y = height - pad - (Number(d[yKey] || 0) / maxVal) * (height - pad * 2);
-          return <circle key={d.over} cx={x} cy={y} r="3" fill={color} />;
+          return <circle key={d.over} cx={x} cy={y} r="3" fill={strokeVar} />;
         })}
       </svg>
     </div>
@@ -65,8 +65,8 @@ export function ScorecardPanel({ scorecard }) {
     <section className="kb-card p-5 sm:p-6" aria-label="Scorecards and analytics">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BarChart3 className="h-5 w-5 text-violet-400" aria-hidden="true" />
-          <h3 className="text-base font-bold text-white sm:text-lg">Scorecard & Analytics</h3>
+          <BarChart3 className="h-5 w-5 text-kb-primary" aria-hidden="true" />
+          <h3 className="text-base font-bold text-kb-text sm:text-lg">Scorecard & Analysis</h3>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {inningsList.map((inn, idx) => (
@@ -76,8 +76,8 @@ export function ScorecardPanel({ scorecard }) {
               onClick={() => setSelectedInnings(idx)}
               className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                 selectedInnings === idx
-                  ? 'bg-violet-600 text-white'
-                  : 'border border-kb-border bg-kb-bg/60 text-kb-muted hover:text-white'
+                  ? 'bg-kb-primary text-kb-primary-fg'
+                  : 'border border-kb-border bg-kb-surface text-kb-muted hover:text-kb-text'
               }`}
             >
               {inn.battingTeam} {inn.total.runs}/{inn.total.wickets} ({inn.total.overs})
@@ -86,8 +86,7 @@ export function ScorecardPanel({ scorecard }) {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="mb-4 flex flex-wrap gap-1.5 border-b border-kb-border/60 pb-2.5">
+      <div className="mb-4 flex flex-wrap gap-1.5 border-b border-kb-border pb-2.5">
         {[
           { id: 'scorecard', label: 'Scorecard' },
           { id: 'partnerships', label: 'Partnerships & FoW' },
@@ -101,8 +100,8 @@ export function ScorecardPanel({ scorecard }) {
             onClick={() => setTab(t.id)}
             className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
               tab === t.id
-                ? 'bg-indigo-600/30 text-violet-200 border border-violet-500/40'
-                : 'text-kb-muted hover:text-white'
+                ? 'bg-kb-secondary text-kb-text border border-kb-primary/40 font-semibold'
+                : 'text-kb-muted hover:text-kb-text'
             }`}
           >
             {t.label}
@@ -118,7 +117,7 @@ export function ScorecardPanel({ scorecard }) {
             </h4>
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-kb-border/60 text-kb-muted">
+                <tr className="border-b border-kb-border text-kb-muted">
                   <th className="py-2 pr-2">Batter</th>
                   <th className="py-2 px-2">Dismissal</th>
                   <th className="py-2 px-2 text-right">R</th>
@@ -128,12 +127,12 @@ export function ScorecardPanel({ scorecard }) {
                   <th className="py-2 pl-2 text-right">SR</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-kb-border/40">
+              <tbody className="divide-y divide-kb-border">
                 {current.batting.map((b) => (
                   <tr key={b.name}>
-                    <td className="py-2 pr-2 font-semibold text-white">{b.name}</td>
+                    <td className="py-2 pr-2 font-semibold text-kb-text">{b.name}</td>
                     <td className="py-2 px-2 text-kb-muted">{b.dismissalText}</td>
-                    <td className="py-2 px-2 text-right font-bold text-violet-300">{b.runs}</td>
+                    <td className="py-2 px-2 text-right font-bold text-kb-primary">{b.runs}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{b.balls}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{b.fours}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{b.sixes}</td>
@@ -150,7 +149,7 @@ export function ScorecardPanel({ scorecard }) {
             </h4>
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-kb-border/60 text-kb-muted">
+                <tr className="border-b border-kb-border text-kb-muted">
                   <th className="py-2 pr-2">Bowler</th>
                   <th className="py-2 px-2 text-right">O</th>
                   <th className="py-2 px-2 text-right">R</th>
@@ -160,13 +159,13 @@ export function ScorecardPanel({ scorecard }) {
                   <th className="py-2 pl-2 text-right">Econ</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-kb-border/40">
+              <tbody className="divide-y divide-kb-border">
                 {current.bowling.map((bw) => (
                   <tr key={bw.name}>
-                    <td className="py-2 pr-2 font-semibold text-white">{bw.name}</td>
+                    <td className="py-2 pr-2 font-semibold text-kb-text">{bw.name}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.overs}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.runsConceded}</td>
-                    <td className="py-2 px-2 text-right font-bold text-violet-300">{bw.wickets}</td>
+                    <td className="py-2 px-2 text-right font-bold text-kb-primary">{bw.wickets}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.wides}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.noBalls}</td>
                     <td className="py-2 pl-2 text-right text-kb-muted">{bw.economy}</td>
@@ -191,13 +190,13 @@ export function ScorecardPanel({ scorecard }) {
                 {current.partnerships.map((p) => (
                   <li
                     key={`p-${p.wicketNumber}`}
-                    className="flex items-center justify-between rounded-xl border border-kb-border/50 bg-kb-bg/50 px-3 py-2"
+                    className="flex items-center justify-between rounded-xl border border-kb-border bg-kb-surface px-3 py-2"
                   >
-                    <span className="text-white">
+                    <span className="text-kb-text">
                       {p.wicketNumber}w · {p.batters.join(' & ')}
                       {p.active ? ' *' : ''}
                     </span>
-                    <span className="font-semibold text-violet-300">
+                    <span className="font-semibold text-kb-primary">
                       {p.runs} ({p.balls})
                     </span>
                   </li>
@@ -216,12 +215,12 @@ export function ScorecardPanel({ scorecard }) {
                 {current.fallOfWickets.map((f) => (
                   <li
                     key={`fow-${f.wicketNumber}`}
-                    className="rounded-xl border border-kb-border/50 bg-kb-bg/50 px-3 py-2"
+                    className="rounded-xl border border-kb-border bg-kb-surface px-3 py-2"
                   >
-                    <span className="font-bold text-red-300">
+                    <span className="font-bold text-kb-danger">
                       {f.score}-{f.wicketNumber}
                     </span>{' '}
-                    <span className="text-white">{f.batterOut}</span>{' '}
+                    <span className="text-kb-text">{f.batterOut}</span>{' '}
                     <span className="text-kb-muted">
                       ({f.overs} ov · {f.dismissalText})
                     </span>
@@ -238,26 +237,26 @@ export function ScorecardPanel({ scorecard }) {
           {current.overByOver.map((ov) => (
             <div
               key={ov.over}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kb-border/50 bg-kb-bg/50 px-3 py-2 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kb-border bg-kb-surface px-3 py-2 text-xs"
             >
-              <span className="font-semibold text-white">Over {ov.displayOver}</span>
+              <span className="font-semibold text-kb-text">Over {ov.displayOver}</span>
               <div className="flex flex-wrap gap-1">
                 {ov.balls.map((b, idx) => (
                   <span
                     key={idx}
                     className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
                       b === 'W'
-                        ? 'border-red-500/50 bg-red-500/20 text-red-300'
+                        ? 'border-red-500/40 bg-red-500/15 text-kb-danger'
                         : b === '4' || b === '6'
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                          : 'border-kb-border bg-kb-surface text-kb-text'
+                          ? 'border-kb-primary bg-kb-primary text-kb-primary-fg'
+                          : 'border-kb-border bg-kb-card text-kb-text'
                     }`}
                   >
                     {b}
                   </span>
                 ))}
               </div>
-              <span className="font-mono text-violet-300">
+              <span className="font-mono font-semibold text-kb-primary">
                 {ov.runs} runs · {ov.cumulativeRuns}/{ov.cumulativeWickets}
               </span>
             </div>
@@ -271,14 +270,14 @@ export function ScorecardPanel({ scorecard }) {
             title="Run Rate by Over"
             series={current.runRateSeries}
             yKey="runRate"
-            color="#38bdf8"
+            strokeVar="var(--kb-primary)"
             yLabel="RPO"
           />
           <LineChart
             title="Worm Chart (Cumulative Runs)"
             series={current.wormSeries}
             yKey="runs"
-            color="#8b5cf6"
+            strokeVar="var(--kb-accent)"
             yLabel="runs"
           />
         </div>
@@ -286,9 +285,9 @@ export function ScorecardPanel({ scorecard }) {
 
       {tab === 'locations' && (
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-kb-border/60 bg-kb-bg/50 p-4 text-xs">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-white">
-              <TrendingUp className="h-4 w-4 text-violet-400" />
+          <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs">
+            <div className="mb-2 flex items-center gap-1.5 font-semibold text-kb-text">
+              <TrendingUp className="h-4 w-4 text-kb-primary" />
               Wagon Wheel
             </div>
             {current.locationData.hasWagonWheelData ? (
@@ -301,9 +300,9 @@ export function ScorecardPanel({ scorecard }) {
               </p>
             )}
           </div>
-          <div className="rounded-xl border border-kb-border/60 bg-kb-bg/50 p-4 text-xs">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-white">
-              <TrendingUp className="h-4 w-4 text-violet-400" />
+          <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs">
+            <div className="mb-2 flex items-center gap-1.5 font-semibold text-kb-text">
+              <TrendingUp className="h-4 w-4 text-kb-primary" />
               Pitch Map
             </div>
             {current.locationData.hasPitchMapData ? (

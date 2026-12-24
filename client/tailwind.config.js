@@ -1,28 +1,29 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
+  darkMode: 'class',
   theme: {
     extend: {
       colors: {
         kb: {
-          bg: '#0b0d1f',
-          sidebar: '#12152e',
-          surface: '#181c38',
-          card: '#1c2142',
-          border: '#2a2f55',
-          accent: '#6c5ce7',
-          'accent-hover': '#7c6cf0',
-          'accent-muted': '#4f46e5',
-          live: '#ef4444',
-          text: '#f8fafc',
-          muted: '#94a3b8',
+          bg: 'var(--kb-bg)',
+          card: 'var(--kb-card)',
+          surface: 'var(--kb-surface)',
+          primary: 'var(--kb-primary)',
+          'primary-fg': 'var(--kb-primary-fg)',
+          secondary: 'var(--kb-secondary)',
+          accent: 'var(--kb-accent)',
+          'accent-fg': 'var(--kb-accent-fg)',
+          text: 'var(--kb-text)',
+          muted: 'var(--kb-muted)',
+          border: 'var(--kb-border)',
+          live: 'var(--kb-live)',
+          success: 'var(--kb-success)',
+          danger: 'var(--kb-danger)',
         },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-      },
-      boxShadow: {
-        glow: '0 0 24px rgba(108, 92, 231, 0.25)',
       },
     },
   },
