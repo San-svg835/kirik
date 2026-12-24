@@ -5,7 +5,7 @@ function LineChart({ title, series, yKey, strokeVar = 'var(--kb-primary)', yLabe
   if (!series || series.length === 0) {
     return (
       <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-center text-xs text-kb-muted">
-        Analysis will become available as match data is collected.
+        No recorded over-by-over data is available for this chart.
       </div>
     );
   }
@@ -50,7 +50,7 @@ function BarChart({ title, series, yKey, fillVar = 'var(--kb-accent)' }) {
   if (!series || series.length === 0) {
     return (
       <div className="rounded-xl border border-kb-border bg-kb-surface p-4 text-center text-xs text-kb-muted">
-        Analysis will become available as match data is collected.
+        No recorded over-by-over data is available for this chart.
       </div>
     );
   }
@@ -62,17 +62,23 @@ function BarChart({ title, series, yKey, fillVar = 'var(--kb-accent)' }) {
         <span className="font-semibold text-kb-text">{title}</span>
         <span className="text-[11px] text-kb-muted">Per over</span>
       </div>
-      <div className="flex h-32 items-end gap-1 pt-2">
+      <div className="flex h-32 items-stretch gap-1">
         {series.slice(-15).map((d) => {
-          const pct = Math.max(6, Math.round((Number(d[yKey] || 0) / maxVal) * 100));
+          const value = Number(d[yKey] || 0);
+          const pct = Math.max(6, Math.round((value / maxVal) * 100));
+          const valueLabel = yKey === 'wickets' ? 'wickets' : 'runs';
           return (
-            <div key={d.over} className="flex flex-1 flex-col items-center gap-1">
-              <div
-                title={`Over ${d.displayOver}: ${d[yKey]} runs`}
-                className="w-full rounded-t"
-                style={{ height: `${pct}%`, backgroundColor: fillVar }}
-              />
-              <span className="text-[9px] text-kb-muted">{d.displayOver}</span>
+            <div key={d.over} className="flex h-full min-w-0 flex-1 flex-col items-center gap-1">
+              <span className="text-[9px] leading-3 text-kb-muted">{value}</span>
+              <div className="flex min-h-0 w-full flex-1 items-end">
+                <div
+                  title={`Over ${d.displayOver}: ${value} ${valueLabel}`}
+                  aria-label={`Over ${d.displayOver}: ${value} ${valueLabel}`}
+                  className="w-full rounded-t"
+                  style={{ height: `${pct}%`, backgroundColor: fillVar }}
+                />
+              </div>
+              <span className="text-[9px] leading-3 text-kb-muted">{d.displayOver}</span>
             </div>
           );
         })}
@@ -211,6 +217,7 @@ export function ScorecardPanel({ scorecard, mode = 'all' }) {
                 <tr className="border-b border-kb-border text-kb-muted">
                   <th className="py-2 pr-2">Bowler</th>
                   <th className="py-2 px-2 text-right">O</th>
+                  <th className="py-2 px-2 text-right">M</th>
                   <th className="py-2 px-2 text-right">R</th>
                   <th className="py-2 px-2 text-right">W</th>
                   <th className="py-2 px-2 text-right">Wd</th>
@@ -223,6 +230,7 @@ export function ScorecardPanel({ scorecard, mode = 'all' }) {
                   <tr key={bw.name}>
                     <td className="py-2 pr-2 font-semibold text-kb-text">{bw.name}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.overs}</td>
+                    <td className="py-2 px-2 text-right text-kb-muted">{bw.maidens ?? 0}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.runsConceded}</td>
                     <td className="py-2 px-2 text-right font-bold text-kb-primary">{bw.wickets}</td>
                     <td className="py-2 px-2 text-right text-kb-muted">{bw.wides}</td>

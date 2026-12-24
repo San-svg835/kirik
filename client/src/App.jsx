@@ -32,6 +32,7 @@ import { PollsPanel } from './components/PollsPanel.jsx';
 import { DiscoveryPanel } from './components/DiscoveryPanel.jsx';
 import { InsightsPanel } from './components/InsightsPanel.jsx';
 import { SquadGroupsPanel } from './components/SquadGroupsPanel.jsx';
+import { CompletedMatchDetails } from './components/CompletedMatchDetails.jsx';
 import { AdminDashboard } from './components/AdminDashboard.jsx';
 import { TeamFlag } from './components/TeamFlag.jsx';
 import { KrikbuzzLogo } from './components/KrikbuzzLogo.jsx';
@@ -58,10 +59,13 @@ export default function App() {
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
   const [installFeedback, setInstallFeedback] = useState('');
+  const scorecardRefreshTimerRef = useRef(null);
 
   const [health, setHealth] = useState({ state: 'loading', status: '' });
   const [liveMatches, setLiveMatches] = useState([]);
   const [selectedMatchId, setSelectedMatchId] = useState('demo');
+  const [selectedCompletedMatch, setSelectedCompletedMatch] = useState(null);
+  const [completedMatchReturnNav, setCompletedMatchReturnNav] = useState('discovery');
   const [demoMatch, setDemoMatch] = useState(null);
   const [matchLoading, setMatchLoading] = useState(true);
   const [balls, setBalls] = useState([]);
@@ -77,9 +81,12 @@ export default function App() {
   const [scorecard, setScorecard] = useState(null);
   const [insights, setInsights] = useState(null);
   const [onlineCount, setOnlineCount] = useState(0);
-  const [wicketAlerts, setWicketAlerts] = useState(() => {
+  const [matchEventAlerts, setMatchEventAlerts] = useState(() => {
     try {
-      return localStorage.getItem('krikbuzz_wicket_alerts') === 'true';
+      const savedAlerts = localStorage.getItem('krikbuzz_match_event_alerts');
+      return savedAlerts === null
+        ? localStorage.getItem('krikbuzz_wicket_alerts') === 'true'
+        : savedAlerts === 'true';
     } catch {
       return false;
     }
@@ -88,14 +95,19 @@ export default function App() {
   const [followTab, setFollowTab] = useState('teams');
   const [retryCount, setRetryCount] = useState(0);
   const [pinnedIds, setPinnedIds] = useState(['demo']);
-  const wicketAlertsRef = useRef(wicketAlerts);
-  const lastNotifiedSeqByMatchRef = useRef(new Map());
+  const matchEventAlertsRef = useRef(matchEventAlerts);
+  const lastProcessedBallSeqByMatchRef = useRef(new Map());
   const simActiveRef = useRef(true);
   const initialSeqThresholdRef = useRef(0);
+  const activeNavRef = useRef(activeNav);
 
   useEffect(() => {
-    wicketAlertsRef.current = wicketAlerts;
-  }, [wicketAlerts]);
+    matchEventAlertsRef.current = matchEventAlerts;
+  }, [matchEventAlerts]);
+
+  useEffect(() => {
+    activeNavRef.current = activeNav;
+  }, [activeNav]);
 
   // Capture PWA beforeinstallprompt so we can show an Install App button
   useEffect(() => {
@@ -148,7 +160,7 @@ export default function App() {
     };
   }, []);
 
-  // Load live matches list + stream selectedMatchId via native WebSocket (NOT dependent on wicketAlerts!)
+  // Load live matches list + stream selectedMatchId via native WebSocket (independent of alert settings)
   useEffect(() => {
     let active = true;
     let socket = null;
@@ -165,6 +177,10 @@ export default function App() {
         setLiveMatches(all);
         setDemoMatch(selected);
         initialSeqThresholdRef.current = selected?.currentSeq || 0;
+        lastProcessedBallSeqByMatchRef.current.set(
+          targetMatchId,
+          initialSeqThresholdRef.current
+        );
         simActiveRef.current = Boolean(selected?.simulatorEnabled && selected?.phase !== 'completed');
         setMatchError('');
       } catch (err) {
@@ -176,7 +192,7 @@ export default function App() {
       if (!active) return;
       socket = createMatchSocket({
         matchId: targetMatchId,
-        initialSince: 0,
+        initialSince: Math.max(0, initialSeqThresholdRef.current - 80),
         onStatusChange: (status) => {
           if (active) setWsStatus(status);
         },
@@ -185,6 +201,18 @@ export default function App() {
           if (msg.matchId && msg.matchId !== targetMatchId) return;
           if (msg.type === 'sim_status') {
             simActiveRef.current = Boolean(msg.simulatorEnabled && msg.phase !== 'completed');
+            setLiveMatches((prev) =>
+              prev.map((match) =>
+                match.id === targetMatchId
+                  ? {
+                      ...match,
+                      status: msg.status ?? match.status,
+                      phase: msg.phase ?? match.phase,
+                      statusText: msg.statusText ?? match.statusText,
+                    }
+                  : match
+              )
+            );
             setDemoMatch((prev) =>
               prev
                 ? {
@@ -247,35 +275,81 @@ export default function App() {
             return;
           }
           if (msg.type === 'ball') {
-            // Asynchronous, match-specific, replay-safe wicket notification (never blocks ball processing)
-            const lastNotified = lastNotifiedSeqByMatchRef.current.get(targetMatchId) || 0;
-            const isFreshLiveWicket =
-              msg.isWicket &&
-              msg.seq > initialSeqThresholdRef.current &&
-              msg.seq > lastNotified &&
+            const seq = Number(msg.seq);
+            const lastProcessedSeq =
+              lastProcessedBallSeqByMatchRef.current.get(targetMatchId) ||
+              initialSeqThresholdRef.current;
+            const isFreshLiveBall =
+              seq > initialSeqThresholdRef.current &&
+              seq > lastProcessedSeq &&
               simActiveRef.current &&
               msg.simulatorEnabled !== false;
 
-            if (isFreshLiveWicket) {
-              lastNotifiedSeqByMatchRef.current.set(targetMatchId, msg.seq);
+            if (seq > lastProcessedSeq) {
+              lastProcessedBallSeqByMatchRef.current.set(targetMatchId, seq);
+            }
+
+            if (isFreshLiveBall) {
+              const events = [];
+              const score = `${msg.scoreboard?.runs ?? 0}/${msg.scoreboard?.wickets ?? 0}`;
+              if (msg.isWicket) {
+                events.push({
+                  title: 'WICKET!',
+                  body: `${msg.bowler} dismisses ${msg.batter} (${msg.wicket?.kind || 'out'}) · ${score}`,
+                });
+              }
+              if (msg.runsOffBat === 4) {
+                events.push({
+                  title: 'FOUR!',
+                  body: `${msg.batter} hits a four · ${score}`,
+                });
+              }
+              if (msg.runsOffBat === 6) {
+                events.push({
+                  title: 'SIX!',
+                  body: `${msg.batter} hits a six · ${score}`,
+                });
+              }
+              for (const milestone of msg.batterMilestones || []) {
+                if (milestone === 50 || milestone === 100) {
+                  events.push({
+                    title: `${milestone}!`,
+                    body: `${msg.batter} reaches ${milestone} runs · ${score}`,
+                  });
+                }
+              }
+
               if (
-                wicketAlertsRef.current &&
+                matchEventAlertsRef.current &&
                 typeof window !== 'undefined' &&
                 'Notification' in window &&
                 Notification.permission === 'granted'
               ) {
-                setTimeout(() => {
-                  try {
-                    new Notification(`WICKET! (${targetMatchId.toUpperCase()})`, {
-                      body: `${msg.bowler} dismisses ${msg.batter} (${msg.wicket?.kind || 'out'}) · ${msg.scoreboard?.runs}/${msg.scoreboard?.wickets}`,
-                    });
-                  } catch {
-                    // Never crash on notification failure
-                  }
-                }, 0);
+                for (const event of events) {
+                  setTimeout(() => {
+                    try {
+                      new Notification(`${event.title} (${targetMatchId.toUpperCase()})`, {
+                        body: event.body,
+                      });
+                    } catch (err) {
+                      console.error('Unable to show match event notification', err);
+                    }
+                  }, 0);
+                }
               }
             }
-            api.scorecard(targetMatchId).then((res) => { if (active) setScorecard(res.scorecard || null); }).catch(() => {});
+            if (activeNavRef.current === 'live' && !scorecardRefreshTimerRef.current) {
+              scorecardRefreshTimerRef.current = window.setTimeout(() => {
+                scorecardRefreshTimerRef.current = null;
+                api.scorecard(targetMatchId)
+                  .then((res) => {
+                    if (active) setScorecard(res.scorecard || null);
+                  })
+                  .catch((err) => {
+                    if (active) setMatchError(err.message || 'Unable to refresh scorecard');
+                  });
+              }, 15000);
+            }
             setBalls((prev) =>
               prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
             );
@@ -312,6 +386,10 @@ export default function App() {
     initRealtime();
     return () => {
       active = false;
+      if (scorecardRefreshTimerRef.current) {
+        window.clearTimeout(scorecardRefreshTimerRef.current);
+        scorecardRefreshTimerRef.current = null;
+      }
       socket?.close();
     };
   }, [selectedMatchId, retryCount]);
@@ -354,17 +432,23 @@ export default function App() {
     }
   }
 
-  async function toggleWicketAlerts() {
+  async function toggleMatchEventAlerts() {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (wicketAlerts) {
-      setWicketAlerts(false);
-      try { localStorage.setItem('krikbuzz_wicket_alerts', 'false'); } catch {}
+    if (matchEventAlerts) {
+      setMatchEventAlerts(false);
+      try {
+        localStorage.setItem('krikbuzz_match_event_alerts', 'false');
+        localStorage.setItem('krikbuzz_wicket_alerts', 'false');
+      } catch {}
       return;
     }
     const perm = await Notification.requestPermission();
     if (perm === 'granted') {
-      setWicketAlerts(true);
-      try { localStorage.setItem('krikbuzz_wicket_alerts', 'true'); } catch {}
+      setMatchEventAlerts(true);
+      try {
+        localStorage.setItem('krikbuzz_match_event_alerts', 'true');
+        localStorage.setItem('krikbuzz_wicket_alerts', 'true');
+      } catch {}
     }
   }
 
@@ -455,6 +539,10 @@ export default function App() {
     </button>
   );
 
+  const currentlyLiveMatches = liveMatches.filter(
+    (match) => match.status === 'live' && match.phase !== 'completed'
+  );
+
   const InstallPwaButton = (
     <button
       type="button"
@@ -469,7 +557,7 @@ export default function App() {
 
   // PUBLIC LANDING PAGE (Strict Auth Gate, global /app-bg.jpg background from body)
   if (!loading && !user) {
-    const previewList = liveMatches.slice(0, 2);
+    const previewList = currentlyLiveMatches.slice(0, 2);
     return (
       <div className="min-h-screen text-kb-text">
         <header className="border-b border-kb-border bg-kb-card/95 backdrop-blur-sm">
@@ -540,7 +628,11 @@ export default function App() {
                             <span className="font-bold text-kb-text">{m.teamA?.shortName}</span>
                           </div>
                           <span className="font-extrabold text-kb-text">
-                            {mInn1 ? `${mInn1.runs}/${mInn1.wickets} (${mInn1.overs})` : '0/0'}
+                            {m.status === 'upcoming'
+                              ? 'Yet to start'
+                              : mInn1
+                                ? `${mInn1.runs}/${mInn1.wickets} (${mInn1.overs})`
+                                : '0/0'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-xs">
@@ -549,7 +641,11 @@ export default function App() {
                             <span className="font-bold text-kb-text">{m.teamB?.shortName}</span>
                           </div>
                           <span className="font-semibold text-kb-muted">
-                            {mInn2 ? `${mInn2.runs}/${mInn2.wickets} (${mInn2.overs})` : 'Yet to bat'}
+                            {m.status === 'upcoming'
+                              ? 'Yet to start'
+                              : mInn2
+                                ? `${mInn2.runs}/${mInn2.wickets} (${mInn2.overs})`
+                                : 'Yet to bat'}
                           </span>
                         </div>
                         <p className="text-[11px] font-semibold text-kb-accent">{m.statusText}</p>
@@ -612,6 +708,7 @@ export default function App() {
         {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
           const Icon = item.icon;
           const isActive = activeNav === item.id;
+          const badge = item.id === 'live' && currentlyLiveMatches.length === 0 ? '' : item.badge;
           return (
             <button
               key={item.id}
@@ -631,9 +728,9 @@ export default function App() {
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{item.label}</span>
               </span>
-              {item.badge && (
+              {badge && (
                 <span className="rounded-md bg-kb-live px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
-                  {item.badge}
+                  {badge}
                 </span>
               )}
             </button>
@@ -737,11 +834,11 @@ export default function App() {
             {ThemeToggleButton}
             <button
               type="button"
-              onClick={toggleWicketAlerts}
-              aria-label={wicketAlerts ? 'Disable wicket notifications' : 'Enable wicket notifications'}
-              title={wicketAlerts ? 'Wicket alerts ON' : 'Enable wicket alerts'}
+              onClick={toggleMatchEventAlerts}
+              aria-label={matchEventAlerts ? 'Disable match event notifications' : 'Enable match event notifications'}
+              title={matchEventAlerts ? 'Match event alerts ON' : 'Enable match event alerts'}
               className={`rounded-xl border p-2 transition ${
-                wicketAlerts
+                matchEventAlerts
                   ? 'border-kb-accent bg-kb-accent text-kb-accent-fg'
                   : 'border-kb-border bg-kb-surface text-kb-muted hover:text-kb-text'
               }`}
@@ -778,8 +875,8 @@ export default function App() {
           {/* HOME PAGE */}
           {activeNav === 'home' && (
             <div className="space-y-6">
-              <section className="kb-card p-6 sm:p-8">
-                <div className="max-w-xl">
+              <section className="kb-card relative overflow-hidden p-6 sm:p-8">
+                <div className="relative z-10 max-w-xl lg:max-w-[50%]">
                   <p className="text-xs font-bold uppercase tracking-wider text-kb-accent">
                     Welcome back, {user?.name}
                   </p>
@@ -790,11 +887,19 @@ export default function App() {
                     Follow simultaneous live ball-by-ball action, lock over predictions, and explore team &amp; player analytics.
                   </p>
                 </div>
+                <img
+                  src={theme === 'dark' ? '/welcome-dark-batter.png' : '/welcome-stadium-floodlights.png'}
+                  alt=""
+                  aria-hidden="true"
+                  width={theme === 'dark' ? '1391' : '2156'}
+                  height={theme === 'dark' ? '704' : '729'}
+                  className="pointer-events-none relative z-0 mt-4 h-auto max-h-32 w-full object-contain object-right opacity-80 sm:max-h-40 lg:absolute lg:-right-8 lg:top-0 lg:mt-0 lg:h-full lg:w-1/2 lg:max-h-none"
+                />
               </section>
 
               <div className="grid gap-6 lg:grid-cols-12">
                 <div className="space-y-4 lg:col-span-8">
-                  <h2 className="text-lg font-extrabold text-kb-text">Live &amp; Featured Matches</h2>
+                  <h2 className="text-lg font-extrabold text-kb-text">Featured Matches</h2>
                   {matchLoading ? (
                     <div className="kb-card animate-pulse space-y-3 p-6" aria-busy="true">
                       <div className="h-5 w-40 rounded bg-kb-surface" />
@@ -808,7 +913,7 @@ export default function App() {
                         return (
                           <div key={m.id} className="kb-card p-5 space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-kb-live px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
+                              <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase text-white ${m.status === 'completed' ? 'bg-kb-success' : m.status === 'upcoming' ? 'bg-kb-accent' : 'bg-kb-live'}`}>
                                 {m.status || 'LIVE'}
                               </span>
                               <button
@@ -831,26 +936,48 @@ export default function App() {
                                 <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-kb-primary">
                                   <span className="inline-flex items-center gap-1.5">
                                     <TeamFlag code={m.teamA?.shortName} size="sm" />
-                                    {m.teamA?.shortName} {mInn1 ? `${mInn1.runs}/${mInn1.wickets} (${mInn1.overs})` : '0/0'}
+                                    {m.teamA?.shortName}{' '}
+                                    {m.status === 'upcoming'
+                                      ? 'Yet to start'
+                                      : mInn1
+                                        ? `${mInn1.runs}/${mInn1.wickets} (${mInn1.overs})`
+                                        : '0/0'}
                                   </span>
-                                  {mInn2 && (
+                                  {(mInn2 || m.status === 'upcoming') && (
                                     <span className="inline-flex items-center gap-1.5">
                                       <TeamFlag code={m.teamB?.shortName} size="sm" />
-                                      {m.teamB?.shortName} {mInn2.runs}/{mInn2.wickets} ({mInn2.overs})
+                                      {m.teamB?.shortName}{' '}
+                                      {m.status === 'upcoming'
+                                        ? 'Yet to start'
+                                        : `${mInn2.runs}/${mInn2.wickets} (${mInn2.overs})`}
                                     </span>
                                   )}
                                 </div>
-                                <p className="text-xs font-semibold text-kb-accent">{m.statusText}</p>
+                                <p className="text-xs font-semibold text-kb-accent">
+                                  {m.status === 'upcoming' ? m.statusText || 'Yet to start' : m.statusText}
+                                </p>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setSelectedMatchId(m.id);
-                                  setActiveNav('live');
+                                  if (m.status === 'completed') {
+                                    setSelectedCompletedMatch(m);
+                                    setCompletedMatchReturnNav('home');
+                                    setActiveNav('completed-match');
+                                  } else if (m.status === 'upcoming') {
+                                    setActiveNav('discovery');
+                                  } else {
+                                    setSelectedMatchId(m.id);
+                                    setActiveNav('live');
+                                  }
                                 }}
                                 className="kb-btn-primary text-xs"
                               >
-                                View Match →
+                                {m.status === 'completed'
+                                  ? 'View Scorecard →'
+                                  : m.status === 'upcoming'
+                                    ? 'View Fixture →'
+                                    : 'View Match →'}
                               </button>
                             </div>
                           </div>
@@ -917,10 +1044,10 @@ export default function App() {
           {/* LIVE MATCH PAGE with Independent Match Switcher */}
           {activeNav === 'live' && (
             <div className="space-y-4">
-              {liveMatches.length > 1 && (
+              {currentlyLiveMatches.length > 1 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-kb-muted">Switch Live Match:</span>
-                  {liveMatches.map((m) => (
+                  {currentlyLiveMatches.map((m) => (
                     <button
                       key={m.id}
                       type="button"
@@ -936,14 +1063,34 @@ export default function App() {
                   ))}
                 </div>
               )}
-              <LiveMatchCard
-                match={demoMatch}
-                balls={balls}
-                scorecard={scorecard}
-                summaries={summaries}
-                insights={insights}
-              />
+              {demoMatch?.status === 'live' && demoMatch?.phase !== 'completed' ? (
+                <LiveMatchCard
+                  match={demoMatch}
+                  balls={balls}
+                  scorecard={scorecard}
+                  summaries={summaries}
+                  insights={insights}
+                />
+              ) : (
+                <div className="kb-card p-6 text-center">
+                  <p className="font-semibold text-kb-text">No live match selected.</p>
+                  <p className="mt-1 text-xs text-kb-muted">
+                    Upcoming fixtures are listed in Match Centre and are not shown as live.
+                  </p>
+                  <button type="button" onClick={() => setActiveNav('discovery')} className="kb-btn-secondary mt-4 text-xs">
+                    View Fixtures
+                  </button>
+                </div>
+              )}
             </div>
+          )}
+
+          {activeNav === 'completed-match' && selectedCompletedMatch && (
+            <CompletedMatchDetails
+              matchId={selectedCompletedMatch.id}
+              matchMeta={selectedCompletedMatch}
+              onBack={() => setActiveNav(completedMatchReturnNav)}
+            />
           )}
 
           {/* PREDICTIONS PAGE */}
@@ -1023,7 +1170,15 @@ export default function App() {
 
           {/* MATCH CENTRE & DISCOVERY */}
           {activeNav === 'discovery' && (
-            <DiscoveryPanel user={user} onFollowingChange={refreshFollowing} />
+            <DiscoveryPanel
+              user={user}
+              onFollowingChange={refreshFollowing}
+              onOpenCompletedMatch={(match) => {
+                setSelectedCompletedMatch(match);
+                setCompletedMatchReturnNav('discovery');
+                setActiveNav('completed-match');
+              }}
+            />
           )}
 
           {/* PROFILE + DEDICATED FOLLOWING SECTION */}

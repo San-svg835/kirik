@@ -10,6 +10,7 @@ import {
 } from '../services/simulator.js';
 import { createInitialInningsScore } from '../services/scoring.js';
 import { buildScorecardAndAnalytics } from '../services/scorecard.js';
+import { SAMPLE_MATCHES } from '../services/sampleDirectory.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 
 const router = Router();
@@ -69,6 +70,8 @@ router.get('/:id/balls', async (req, res, next) => {
         ballInOver: b.ballInOver,
         isLegal: b.isLegal,
         batter: b.batter,
+        batterRuns: b.batterRuns,
+        batterMilestones: b.batterMilestones || [],
         bowler: b.bowler,
         runs: b.runs,
         runsOffBat: b.runsOffBat,
@@ -91,7 +94,27 @@ router.get('/:id/scorecard', async (req, res, next) => {
     const matchId = String(req.params.id).toLowerCase();
     const match = await Match.findOne({ matchId });
     if (!match) {
-      return res.status(404).json({ error: `Match '${matchId}' not found` });
+      const sample = SAMPLE_MATCHES.find((m) => String(m.id).toLowerCase() === matchId);
+      if (!sample) {
+        return res.status(404).json({ error: `Match '${matchId}' not found` });
+      }
+      const scorecard = buildScorecardAndAnalytics(
+        {
+          matchId: sample.id,
+          title: sample.title,
+          status: sample.status,
+          phase: sample.status,
+          statusText: sample.result || sample.status,
+          competition: sample.competition,
+          format: sample.format,
+          venue: sample.venue || '',
+          teamA: { shortName: sample.teamA?.toUpperCase(), name: sample.teamA?.toUpperCase() },
+          teamB: { shortName: sample.teamB?.toUpperCase(), name: sample.teamB?.toUpperCase() },
+          scores: [],
+        },
+        []
+      );
+      return res.json({ scorecard });
     }
     const requestedCycle =
       req.query.cycleId !== undefined ? Number(req.query.cycleId) : match.cycleId;

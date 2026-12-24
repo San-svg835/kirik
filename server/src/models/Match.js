@@ -26,6 +26,35 @@ const teamInfoSchema = new mongoose.Schema(
     name: { type: String, required: true },
     shortName: { type: String, required: true },
     flag: { type: String, default: '' },
+    playingXI: {
+      type: [{ type: String, trim: true }],
+      default: [],
+      validate: {
+        validator: (players) =>
+          players.length === 0 ||
+          (players.length === 11 &&
+            new Set(players.map((player) => player.toLowerCase())).size === 11),
+        message: 'A playing XI must contain exactly 11 unique players',
+      },
+    },
+    substitutes: { type: [{ type: String, trim: true }], default: [] },
+  },
+  { _id: false }
+);
+
+const batterScoreSchema = new mongoose.Schema(
+  {
+    batter: { type: String, required: true },
+    runs: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
+const playerOfTheMatchSchema = new mongoose.Schema(
+  {
+    name: { type: String, trim: true, default: '' },
+    team: { type: String, trim: true, default: '' },
+    contribution: { type: String, trim: true, default: '' },
   },
   { _id: false }
 );
@@ -63,6 +92,7 @@ const matchSchema = new mongoose.Schema(
     },
     target: { type: Number, default: null },
     statusText: { type: String, default: 'Match in progress' },
+    playerOfTheMatch: { type: playerOfTheMatchSchema, default: null },
     simulatorEnabled: { type: Boolean, default: true },
     simulationSpeedMs: { type: Number, default: 2500 },
     lastBallAt: { type: Date, default: null },
@@ -72,6 +102,9 @@ const matchSchema = new mongoose.Schema(
     nonStrikerIndex: { type: Number, default: 1 },
     nextBatterIndex: { type: Number, default: 2 },
     bowlerIndex: { type: Number, default: 0 },
+    batterScoreCycleId: { type: Number, default: 0 },
+    batterScoreInnings: { type: Number, default: 0 },
+    batterScores: { type: [batterScoreSchema], default: [] },
   },
   {
     timestamps: true,
@@ -101,6 +134,7 @@ matchSchema.methods.toPublicJSON = function toPublicJSON() {
     phase: this.phase,
     target: this.target,
     statusText: this.statusText,
+    playerOfTheMatch: this.playerOfTheMatch || null,
     simulatorEnabled: this.simulatorEnabled,
     simulationSpeedMs: this.simulationSpeedMs || 2500,
     lastBallAt: this.lastBallAt,

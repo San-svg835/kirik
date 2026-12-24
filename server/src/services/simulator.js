@@ -42,16 +42,40 @@ const MATCH_PRESETS = {
   demo: {
     matchId: 'demo',
     title: 'India vs Australia — Live Demo T20',
-    teamA: { name: DEMO_SQUADS.IND.name, shortName: DEMO_SQUADS.IND.shortName, flag: DEMO_SQUADS.IND.flag },
-    teamB: { name: DEMO_SQUADS.AUS.name, shortName: DEMO_SQUADS.AUS.shortName, flag: DEMO_SQUADS.AUS.flag },
+    teamA: {
+      name: DEMO_SQUADS.IND.name,
+      shortName: DEMO_SQUADS.IND.shortName,
+      flag: DEMO_SQUADS.IND.flag,
+      playingXI: [...DEMO_SQUADS.IND.batters],
+      substitutes: [],
+    },
+    teamB: {
+      name: DEMO_SQUADS.AUS.name,
+      shortName: DEMO_SQUADS.AUS.shortName,
+      flag: DEMO_SQUADS.AUS.flag,
+      playingXI: [...DEMO_SQUADS.AUS.batters],
+      substitutes: [],
+    },
     competition: 'Krikbuzz Live Demo Cup',
     venue: 'Krikbuzz Demo Arena',
   },
   'demo-2': {
     matchId: 'demo-2',
     title: 'England vs South Africa — Live T20',
-    teamA: { name: DEMO_SQUADS.ENG.name, shortName: DEMO_SQUADS.ENG.shortName, flag: DEMO_SQUADS.ENG.flag },
-    teamB: { name: DEMO_SQUADS.SA.name, shortName: DEMO_SQUADS.SA.shortName, flag: DEMO_SQUADS.SA.flag },
+    teamA: {
+      name: DEMO_SQUADS.ENG.name,
+      shortName: DEMO_SQUADS.ENG.shortName,
+      flag: DEMO_SQUADS.ENG.flag,
+      playingXI: [...DEMO_SQUADS.ENG.batters],
+      substitutes: [],
+    },
+    teamB: {
+      name: DEMO_SQUADS.SA.name,
+      shortName: DEMO_SQUADS.SA.shortName,
+      flag: DEMO_SQUADS.SA.flag,
+      playingXI: [...DEMO_SQUADS.SA.batters],
+      substitutes: [],
+    },
     competition: 'Krikbuzz Champions Trophy',
     venue: 'Wanderers Live Ground',
   },
@@ -91,12 +115,28 @@ export async function ensureDemoMatch(targetId = 'demo') {
       bowlerIndex: 0,
     });
   } else {
+    let lineupUpdated = false;
+    for (const [teamKey, presetTeam] of [
+      ['teamA', preset.teamA],
+      ['teamB', preset.teamB],
+    ]) {
+      if (!match[teamKey].playingXI?.length) {
+        match[teamKey].playingXI = [...presetTeam.playingXI];
+        lineupUpdated = true;
+      }
+      if (!match[teamKey].substitutes) {
+        match[teamKey].substitutes = [];
+        lineupUpdated = true;
+      }
+    }
+
     // On server restart, make sure currentSeq is at least the highest persisted ball seq
     const latestBall = await Ball.findOne({ matchId: preset.matchId }).sort({ seq: -1 }).lean();
     if (latestBall && latestBall.seq > match.currentSeq) {
       match.currentSeq = latestBall.seq;
-      await match.save();
+      lineupUpdated = true;
     }
+    if (lineupUpdated) await match.save();
   }
   return match;
 }
@@ -162,6 +202,46 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
 
   const batter = battingSquad.batters[match.batterIndex % battingSquad.batters.length];
   const bowler = bowlingSquad.bowlers[match.bowlerIndex % bowlingSquad.bowlers.length];
+  if (
+    Number(match.batterScoreCycleId) !== match.cycleId ||
+    Number(match.batterScoreInnings) !== match.innings
+  ) {
+    const previousRunsByBatter = new Map();
+    if (currentScoreObj.runs > 0) {
+      const previousBalls = await Ball.find({
+        matchId: match.matchId,
+        cycleId: match.cycleId,
+        innings: match.innings,
+      })
+        .sort({ seq: 1 })
+        .lean();
+      for (const previousBall of previousBalls) {
+        previousRunsByBatter.set(
+          previousBall.batter,
+          (previousRunsByBatter.get(previousBall.batter) || 0) +
+            Number(previousBall.runsOffBat || 0)
+        );
+      }
+    }
+    match.batterScores = [...previousRunsByBatter].map(([name, runs]) => ({
+      batter: name,
+      runs,
+    }));
+    match.batterScoreCycleId = match.cycleId;
+    match.batterScoreInnings = match.innings;
+  }
+
+  const batterScore = (match.batterScores || []).find((entry) => entry.batter === batter);
+  const previousBatterRuns = Number(batterScore?.runs || 0);
+  const batterRuns = previousBatterRuns + Number(outcome.runsOffBat || 0);
+  const batterMilestones = [50, 100].filter(
+    (milestone) => previousBatterRuns < milestone && batterRuns >= milestone
+  );
+  if (batterScore) {
+    batterScore.runs = batterRuns;
+  } else {
+    match.batterScores.push({ batter, runs: batterRuns });
+  }
   const fielder =
     outcome.isWicket && (outcome.wicketKind === 'caught' || outcome.wicketKind === 'runout' || outcome.wicketKind === 'stumped')
       ? bowlingSquad.batters[Math.floor(randomFn() * bowlingSquad.batters.length)]
@@ -184,6 +264,8 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     ballInOver,
     isLegal,
     batter,
+    batterRuns,
+    batterMilestones,
     bowler,
     runs: totalRuns,
     runsOffBat: outcome.runsOffBat,
@@ -278,6 +360,8 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     ballInOver: ball.ballInOver,
     isLegal: ball.isLegal,
     batter: ball.batter,
+    batterRuns: ball.batterRuns,
+    batterMilestones: ball.batterMilestones,
     bowler: ball.bowler,
     runs: ball.runs,
     runsOffBat: ball.runsOffBat,

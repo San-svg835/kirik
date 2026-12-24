@@ -95,7 +95,23 @@ router.post('/:id/leave', requireAuth, async (req, res, next) => {
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    group.members = group.members.filter((m) => String(m.userId) !== String(req.user._id));
+    const isMember = group.members.some((m) => String(m.userId) === String(req.user._id));
+    if (!isMember) return res.status(400).json({ error: 'You are not a member of this group' });
+
+    const remainingMembers = group.members.filter(
+      (m) => String(m.userId) !== String(req.user._id)
+    );
+    if (remainingMembers.length === 0) {
+      await GroupMessage.deleteMany({ groupId: group._id });
+      await group.deleteOne();
+      return res.json({ group: null, deleted: true });
+    }
+
+    if (String(group.adminId) === String(req.user._id)) {
+      group.adminId = remainingMembers[0].userId;
+      group.adminName = remainingMembers[0].name;
+    }
+    group.members = remainingMembers;
     await group.save();
     return res.json({ group: group.toPublicJSON(req.user._id) });
   } catch (err) {

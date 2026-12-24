@@ -22,6 +22,16 @@ const originals = {};
 function wrapMatch(data) {
   const doc = {
     ...data,
+    teamA: {
+      ...data.teamA,
+      playingXI: [...(data.teamA.playingXI || [])],
+      substitutes: [...(data.teamA.substitutes || [])],
+    },
+    teamB: {
+      ...data.teamB,
+      playingXI: [...(data.teamB.playingXI || [])],
+      substitutes: [...(data.teamB.substitutes || [])],
+    },
     scores: data.scores ? data.scores.map((s) => ({ ...s, extras: { ...s.extras } })) : [],
     markModified() {},
     async save() {
@@ -97,7 +107,12 @@ before(() => {
 
   Ball.find = (q) => {
     const minSeq = q.seq?.$gt ?? -1;
-    const filtered = memoryBalls.filter((b) => b.matchId === q.matchId && b.seq > minSeq);
+    const filtered = memoryBalls.filter((b) => {
+      if (b.matchId !== q.matchId || b.seq <= minSeq) return false;
+      if (q.cycleId !== undefined && b.cycleId !== q.cycleId) return false;
+      if (q.innings !== undefined && b.innings !== q.innings) return false;
+      return true;
+    });
     return {
       sort() {
         return {
@@ -150,6 +165,10 @@ test('GET /api/matches includes demo match', async () => {
   assert.ok(Array.isArray(res.body.matches));
   assert.equal(res.body.matches[0].id, 'demo');
   assert.equal(res.body.matches[0].cycleId, 1);
+  assert.equal(res.body.matches[0].teamA.playingXI.length, 11);
+  assert.equal(res.body.matches[0].teamB.playingXI.length, 11);
+  assert.deepEqual(res.body.matches[0].teamA.substitutes, []);
+  assert.deepEqual(res.body.matches[0].teamB.substitutes, []);
 });
 
 test('POST /api/matches/demo/simulate enforces admin role and returns sequential balls', async () => {
@@ -189,6 +208,19 @@ test('POST /api/matches/demo/simulate enforces admin role and returns sequential
   assert.equal(ballsRes.status, 200);
   assert.equal(ballsRes.body.balls.length, 1);
   assert.equal(ballsRes.body.balls[0].seq, 2);
+  assert.equal(typeof ballsRes.body.balls[0].batterRuns, 'number');
+  assert.ok(Array.isArray(ballsRes.body.balls[0].batterMilestones));
+});
+
+test('ensureDemoMatch backfills the recorded 11-player lineups', async () => {
+  const match = memoryMatches.get('demo');
+  match.teamA.playingXI = [];
+  match.teamB.playingXI = [];
+
+  await ensureDemoMatch('demo');
+
+  assert.equal(match.teamA.playingXI.length, 11);
+  assert.equal(match.teamB.playingXI.length, 11);
 });
 
 test('simulator never resets seq across cycle restarts', async () => {
@@ -205,4 +237,24 @@ test('simulator never resets seq across cycle restarts', async () => {
   assert.equal(updated.innings, 1);
   assert.equal(ball.seq, 241);
   assert.equal(ball.cycleId, 2);
+});
+
+test('simulator records batter runs and the 50 and 100 run milestones', async () => {
+  const match = memoryMatches.get('demo');
+  match.batterScoreCycleId = match.cycleId;
+  match.batterScoreInnings = match.innings;
+  match.batterScores = [{ batter: 'Rohit Sharma', runs: 49 }];
+
+  const fifty = await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 4, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+  assert.equal(fifty.ball.batterRuns, 53);
+  assert.deepEqual(fifty.ball.batterMilestones, [50]);
+
+  match.batterScores[0].runs = 99;
+  const hundred = await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 1, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+  assert.equal(hundred.ball.batterRuns, 100);
+  assert.deepEqual(hundred.ball.batterMilestones, [100]);
 });

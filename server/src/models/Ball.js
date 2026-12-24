@@ -61,6 +61,14 @@ const ballSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    batterRuns: {
+      type: Number,
+      default: 0,
+    },
+    batterMilestones: {
+      type: [Number],
+      default: [],
+    },
     bowler: {
       type: String,
       required: true,

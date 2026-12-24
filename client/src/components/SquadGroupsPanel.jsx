@@ -62,13 +62,20 @@ export function SquadGroupsPanel({ user }) {
     }
   }
 
-  async function handleLeave(id) {
+  async function handleLeave(group) {
+    if (
+      group.memberCount === 1 &&
+      !window.confirm('You are the last member. Leaving will delete this group and its messages. Continue?')
+    ) {
+      return;
+    }
+
     setError('');
     try {
-      await api.leaveGroup(id);
+      await api.leaveGroup(group.id);
       await loadGroups(query);
       setActiveGroup(null);
-      setSubTab('browse');
+      setSubTab('mine');
     } catch (err) {
       setError(err.message || 'Could not leave group');
     }
@@ -168,23 +175,36 @@ export function SquadGroupsPanel({ user }) {
                       {g.description || 'Cricket fan group'} · {g.memberCount} member{g.memberCount === 1 ? '' : 's'}
                     </p>
                   </div>
-                  {g.isMember ? (
-                    <button
-                      type="button"
-                      onClick={() => openGroup(g)}
-                      className="kb-btn-secondary shrink-0 px-3 py-1 text-xs"
-                    >
-                      Open
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleJoin(g.id)}
-                      className="kb-btn-primary shrink-0 px-3 py-1 text-xs"
-                    >
-                      Join
-                    </button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {g.isMember ? (
+                      <button
+                        type="button"
+                        onClick={() => openGroup(g)}
+                        className="kb-btn-secondary px-3 py-1 text-xs"
+                      >
+                        Open
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleJoin(g.id)}
+                        className="kb-btn-primary px-3 py-1 text-xs"
+                      >
+                        Join
+                      </button>
+                    )}
+                    {g.isMember && subTab === 'mine' && (
+                      <button
+                        type="button"
+                        aria-label={`Leave ${g.name}`}
+                        onClick={() => handleLeave(g)}
+                        className="kb-btn-secondary px-2.5 py-1 text-[11px] text-kb-danger"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        Leave Group
+                      </button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -227,15 +247,14 @@ export function SquadGroupsPanel({ user }) {
               </p>
             </div>
             <div className="flex gap-2">
-              {!activeGroup.isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => handleLeave(activeGroup.id)}
-                  className="kb-btn-secondary px-2.5 py-1 text-[11px]"
-                >
-                  <LogOut className="h-3 w-3" /> Leave
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => handleLeave(activeGroup)}
+                className="kb-btn-secondary px-2.5 py-1 text-[11px] text-kb-danger"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Leave Group
+              </button>
               <button
                 type="button"
                 onClick={() => setSubTab('browse')}

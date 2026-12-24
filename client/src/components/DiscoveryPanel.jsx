@@ -3,7 +3,7 @@ import { Calendar, Check, Globe, Plus, Search, Trophy, Users } from 'lucide-reac
 import { api } from '../services/api.js';
 import { TeamFlag } from './TeamFlag.jsx';
 
-export function DiscoveryPanel({ user, onFollowingChange }) {
+export function DiscoveryPanel({ user, onFollowingChange, onOpenCompletedMatch }) {
   const [tab, setTab] = useState('fixtures');
   const [format, setFormat] = useState('');
   const [status, setStatus] = useState('');
@@ -171,7 +171,18 @@ export function DiscoveryPanel({ user, onFollowingChange }) {
                   <p className="font-semibold text-kb-text">{m.title}</p>
                   <p className="text-[11px] text-kb-muted">{m.format} · {m.competition} · {new Date(m.date).toLocaleString()}</p>
                 </div>
-                <span className="rounded-md border border-kb-border bg-kb-card px-2 py-0.5 text-[10px] font-semibold uppercase text-kb-primary">{m.status}</span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-md border border-kb-border bg-kb-card px-2 py-0.5 text-[10px] font-semibold uppercase text-kb-primary">{m.status}</span>
+                  {m.status === 'completed' && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCompletedMatch?.(m)}
+                      className="kb-btn-primary px-3 py-1.5 text-[11px]"
+                    >
+                      View Scorecard
+                    </button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

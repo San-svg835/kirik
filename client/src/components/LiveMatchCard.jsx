@@ -22,6 +22,30 @@ function ballBadge(ball) {
   return { label: String(ball.runsOffBat), cls: 'bg-kb-surface text-kb-text border-kb-border' };
 }
 
+function PlayerNames({ players, emptyText }) {
+  if (!players.length) {
+    return <p className="mt-1 text-[11px] text-kb-muted">{emptyText}</p>;
+  }
+
+  return (
+    <ol className="mt-1 space-y-1 text-kb-muted">
+      {players.map((player, index) => (
+        <li key={`${player}-${index}`} className="flex gap-2">
+          <span className="w-4 shrink-0 text-right text-kb-muted/70">{index + 1}.</span>
+          <span>{player}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function isTeamName(candidate, team) {
+  const normalizedCandidate = String(candidate || '').trim().toLowerCase();
+  return [team?.name, team?.shortName]
+    .filter(Boolean)
+    .some((name) => String(name).trim().toLowerCase() === normalizedCandidate);
+}
+
 export function LiveMatchCard({
   match,
   balls = [],
@@ -42,6 +66,18 @@ export function LiveMatchCard({
   const inn1 = match.scores?.find((s) => s.innings === 1);
   const inn2 = match.scores?.find((s) => s.innings === 2);
   const activeScore = match.innings === 2 ? inn2 || inn1 : inn1;
+  const matchInnings = scorecard?.innings || [];
+  const teamSquads = [match.teamA, match.teamB].filter(Boolean).map((team) => {
+    const battingInnings = matchInnings.find((inn) => isTeamName(inn.battingTeam, team));
+    const bowlingInnings = matchInnings.find((inn) => isTeamName(inn.bowlingTeam, team));
+    return {
+      team,
+      batters: (battingInnings?.batting || []).map((batter) => batter.name),
+      bowlers: (bowlingInnings?.bowling || []).map((bowler) => bowler.name),
+      playingXI: Array.isArray(team.playingXI) ? team.playingXI : [],
+      substitutes: Array.isArray(team.substitutes) ? team.substitutes : [],
+    };
+  });
   const recentBalls = [...balls].slice(-18).reverse();
   const oversProgress = activeScore
     ? Math.min(100, (activeScore.legalBalls / ((match.oversLimit || 20) * 6)) * 100)
@@ -266,27 +302,48 @@ export function LiveMatchCard({
       {/* SQUADS TAB */}
       {tab === 'squads' && (
         <section className="kb-card p-5 sm:p-6">
-          <h2 className="mb-4 text-base font-bold text-kb-text">Playing Squads (From Match Data)</h2>
+          <h2 className="mb-1 text-base font-bold text-kb-text">Match Squads</h2>
+          <p className="mb-4 text-xs text-kb-muted">
+            Playing XIs show the 11 recorded starters. Batters and bowlers list players recorded in the scorecard.
+          </p>
           <div className="grid gap-4 md:grid-cols-2">
-            {(scorecard?.innings || []).length === 0 ? (
-              <p className="text-xs text-kb-muted">Squad player list populates as players participate in the match.</p>
-            ) : (
-              scorecard.innings.map((inn) => (
-                <div key={inn.innings} className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs">
-                  <h3 className="mb-2 font-bold text-kb-primary">
-                    {inn.battingTeam} Batters / {inn.bowlingTeam} Bowlers
-                  </h3>
-                  <p className="font-semibold text-kb-text">Batters:</p>
-                  <p className="mb-2 text-kb-muted">
-                    {inn.batting.map((b) => b.name).join(', ') || 'None yet'}
-                  </p>
-                  <p className="font-semibold text-kb-text">Bowlers:</p>
-                  <p className="text-kb-muted">
-                    {inn.bowling.map((bw) => bw.name).join(', ') || 'None yet'}
-                  </p>
+            {teamSquads.map(({ team, batters, bowlers, playingXI, substitutes }) => (
+              <article
+                key={team.shortName || team.name}
+                className="rounded-xl border border-kb-border bg-kb-surface p-4 text-xs"
+              >
+                <h3 className="mb-3 font-bold text-kb-primary">{team.name}</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <h4 className="font-semibold text-kb-text">Batters</h4>
+                    <PlayerNames players={batters} emptyText="No batters recorded yet." />
+                  </div>
+                  <div>
+                    <h4 className="font-semibold text-kb-text">Bowlers</h4>
+                    <PlayerNames players={bowlers} emptyText="No bowlers recorded yet." />
+                  </div>
                 </div>
-              ))
-            )}
+                <div className="mt-4 border-t border-kb-border pt-3">
+                  <h4 className="font-semibold text-kb-text">
+                    Playing XI {playingXI.length === 11 ? '(11)' : ''}
+                  </h4>
+                  {playingXI.length === 11 ? (
+                    <PlayerNames players={playingXI} emptyText="" />
+                  ) : (
+                    <p className="mt-1 text-[11px] text-kb-muted">
+                      An 11-player lineup has not been recorded for this team.
+                    </p>
+                  )}
+                </div>
+                <div className="mt-4 border-t border-kb-border pt-3">
+                  <h4 className="font-semibold text-kb-text">Substitutes</h4>
+                  <PlayerNames
+                    players={substitutes}
+                    emptyText="No substitute players recorded."
+                  />
+                </div>
+              </article>
+            ))}
           </div>
         </section>
       )}

@@ -7,6 +7,7 @@ import {
   SAMPLE_TEAMS,
   SAMPLE_TOURNAMENTS,
 } from '../services/sampleDirectory.js';
+import { Match } from '../models/Match.js';
 import { Team } from '../models/Team.js';
 import { Player } from '../models/Player.js';
 import { Tournament } from '../models/Tournament.js';
@@ -32,26 +33,56 @@ function isDbConnected() {
   return mongoose.connection.readyState === 1;
 }
 
-// GET /api/directory/matches — discovery filters
-router.get('/matches', (req, res) => {
-  const { gender, format, level, competition, series, team, season, date, status } = req.query;
-  const filtered = SAMPLE_MATCHES.filter((m) => {
-    if (gender && m.gender !== String(gender).toLowerCase()) return false;
-    if (format && m.format.toLowerCase() !== String(format).toLowerCase()) return false;
-    if (level && m.level !== String(level).toLowerCase()) return false;
-    if (competition && !m.competition.toLowerCase().includes(String(competition).toLowerCase())) return false;
-    if (series && m.series !== String(series)) return false;
-    if (team) {
-      const t = String(team).toLowerCase();
-      if (m.teamA !== t && m.teamB !== t) return false;
-    }
-    if (season && m.season !== String(season)) return false;
-    if (date && !m.date.startsWith(String(date))) return false;
-    if (status && m.status !== String(status).toLowerCase()) return false;
-    return true;
-  });
+// GET /api/directory/matches — discovery filters (includes DB matches + sample matches)
+router.get('/matches', async (req, res, next) => {
+  try {
+    const { gender, format, level, competition, series, team, season, date, status } = req.query;
 
-  res.json({ matches: filtered, isSampleData: true });
+    let dbMatches = [];
+    if (isDbConnected()) {
+      const docs = await Match.find({}).sort({ createdAt: -1 }).lean();
+      dbMatches = docs.map((m) => ({
+        id: m.matchId,
+        title: m.title,
+        teamA: String(m.teamA?.shortName || '').toLowerCase(),
+        teamB: String(m.teamB?.shortName || '').toLowerCase(),
+        format: m.format || 'T20',
+        gender: m.gender || 'men',
+        level: m.level || 'international',
+        competition: m.competition || 'Krikbuzz Series',
+        series: m.competition || '',
+        season: m.season || '2026',
+        date: m.startTime ? new Date(m.startTime).toISOString() : new Date(m.createdAt || Date.now()).toISOString(),
+        status: m.status || 'upcoming',
+        venue: m.venue || '',
+        statusText: m.statusText || '',
+        isSampleData: Boolean(m.isSampleData),
+      }));
+    }
+
+    const seen = new Set(dbMatches.map((m) => m.id));
+    const combined = [...dbMatches, ...SAMPLE_MATCHES.filter((m) => !seen.has(m.id))];
+
+    const filtered = combined.filter((m) => {
+      if (gender && m.gender !== String(gender).toLowerCase()) return false;
+      if (format && m.format.toLowerCase() !== String(format).toLowerCase()) return false;
+      if (level && m.level !== String(level).toLowerCase()) return false;
+      if (competition && !m.competition.toLowerCase().includes(String(competition).toLowerCase())) return false;
+      if (series && m.series !== String(series)) return false;
+      if (team) {
+        const t = String(team).toLowerCase();
+        if (m.teamA !== t && m.teamB !== t) return false;
+      }
+      if (season && m.season !== String(season)) return false;
+      if (date && !m.date.startsWith(String(date))) return false;
+      if (status && m.status !== String(status).toLowerCase()) return false;
+      return true;
+    });
+
+    res.json({ matches: filtered, isSampleData: dbMatches.length === 0 });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get('/tournaments', async (_req, res, next) => {
