@@ -134,10 +134,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ optionId }),
     }),
-  askMatch: (id, question) =>
+  askMatch: (id, question, history = []) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/ask`, {
       method: 'POST',
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({
+        question,
+        ...(history.length > 0 ? { history } : {}),
+      }),
     }),
   summaries: (id) =>
     apiRequest(`/api/matches/${encodeURIComponent(id)}/summaries`),

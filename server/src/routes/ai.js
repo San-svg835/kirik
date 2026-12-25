@@ -12,7 +12,7 @@ import {
 
 const router = Router();
 
-// POST /api/matches/:id/ask — Body { question }; returns { "answer": "..." }
+// POST /api/matches/:id/ask — Body { question, history? }; returns { "answer": "..." }
 router.post('/:id/ask', async (req, res, next) => {
   try {
     const matchId = String(req.params.id).toLowerCase();
@@ -25,7 +25,8 @@ router.post('/:id/ask', async (req, res, next) => {
       return res.status(400).json({ error: 'Question must be 300 characters or fewer' });
     }
 
-    const result = await answerMatchQuestion(matchId, question);
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const result = await answerMatchQuestion(matchId, question, { history });
     return res.json({ answer: result.answer });
   } catch (err) {
     next(err);

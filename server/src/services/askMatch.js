@@ -15,12 +15,88 @@ const KNOWN_OUTSIDE_PLAYERS_RE =
 const REFUSAL_MESSAGE =
   'I cannot answer that from the stored match data. Available data only covers the live scoreboard, deliveries, batter and bowler figures, extras, wickets, and over-by-over stats recorded for this match.';
 
+const GENERAL_CRICKET_TOPIC_RE =
+  /\b(cricket|yorker|bouncer|googly|doosra|leg[- ]spin|off[- ]spin|leg break|off break|swing bowling|seam bowling|lbw|leg before wicket|power[- ]?play|follow[- ]on|declaration|free hit|no[- ]ball|wide|wicket|over|innings|maiden|run[- ]out|stumping|boundary|fielding|slip|gully|wicket[- ]?keeper|t20|odi|ipl|world cup|duckworth|dls|strike rate|economy rate|umpire|drs|review|crease|extras?)\b/i;
+
+const GENERAL_CRICKET_QUESTION_RE =
+  /\b(?:what\s+(?:is|are|does|do)|who\s+(?:is|are|was)\s+(?:a|an|the)|define|explain|how\s+(?:does|do|can)|why\s+(?:does|is)|difference\s+between|rules?|laws?|history|technique|strategy|who\s+invented|who\s+won|tell\s+me\s+about|how\s+many\s+(?:players|fielders|balls?\s+per\s+over|legal\s+deliveries|overs?\s+per))\b/i;
+
+const GENERAL_CRICKET_COUNT_QUESTION_RE =
+  /\bhow\s+many\s+(?:balls?\s+(?:are\s+there\s+)?in\s+(?:an?\s+)?over|overs?\s+(?:are\s+there\s+)?in\s+(?:a\s+)?(?:t20|odi|one[- ]day|test)|wickets?\s+in\s+(?:an?\s+)?innings)\b/i;
+
+const MATCH_REFERENCE_RE =
+  /\b(?:this|our|the current|current|live)\s+(?:match|game|innings|score|scoreboard|chase|team|batter|bowler|delivery|over)\b|\b(?:in this match|in this innings|so far|right now|top scorer|leading scorer|top bowler|most wickets|scoreboard|current score|live score|last ball|latest ball|recent ball|last over|over\s*(?:#|no\.?\s*)?\d+|fall of wickets|scorecard|who is batting|who is bowling|who is (?:the )?(?:third )?umpire|striker|non[- ]?striker|runs needed|to win)\b|\b(?:did|has|have)\s+[a-z][a-z'-]{2,}\s+(?:score|scored|make|made|take|taken|bowl|bowled|perform)\b/i;
+
+const PLAYER_STAT_REFERENCE_RE =
+  /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}['’]s\s+(?:score|runs?|balls?|strike\s*rate|sr|wickets?|economy|figures|stats?)\b/;
+
+const FOLLOW_UP_QUESTION_RE =
+  /^(?:and\b|then\b|so\b|why\b|how\b|what about\b|which one\b)|\b(?:it|that|they|he|she|those|them|there|these)\b/i;
+
+const MAX_CONVERSATION_TURNS = 6;
+const MAX_HISTORY_QUESTION_LENGTH = 300;
+const MAX_HISTORY_ANSWER_LENGTH = 1000;
+
 function toPlain(doc) {
   if (!doc) return null;
   if (typeof doc.toObject === 'function') {
     return doc.toObject({ getters: false, virtuals: false });
   }
   return { ...doc };
+}
+
+function normalizeConversationHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history
+    .slice(-MAX_CONVERSATION_TURNS)
+    .map((entry) => ({
+      question: String(entry?.question || '').trim().slice(0, MAX_HISTORY_QUESTION_LENGTH),
+      answer: String(entry?.answer || '').trim().slice(0, MAX_HISTORY_ANSWER_LENGTH),
+    }))
+    .filter((entry) => entry.question && entry.answer);
+}
+
+function classifyStandaloneQuestion(question) {
+  const text = String(question || '').trim();
+  const hasGeneralTopic = GENERAL_CRICKET_TOPIC_RE.test(text);
+  const hasGeneralQuestion =
+    GENERAL_CRICKET_QUESTION_RE.test(text) || GENERAL_CRICKET_COUNT_QUESTION_RE.test(text);
+  const hasMatchReference =
+    MATCH_REFERENCE_RE.test(text) || PLAYER_STAT_REFERENCE_RE.test(text);
+
+  if (hasGeneralTopic && hasGeneralQuestion) {
+    return hasMatchReference ? 'mixed' : 'general';
+  }
+  if (hasMatchReference) return 'match';
+  return null;
+}
+
+function classifyQuestion(question, history) {
+  const currentIntent = classifyStandaloneQuestion(question);
+  if (currentIntent) return currentIntent;
+
+  if (FOLLOW_UP_QUESTION_RE.test(String(question || '').trim())) {
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const previousIntent = classifyStandaloneQuestion(history[index].question);
+      if (previousIntent) return previousIntent;
+    }
+  }
+
+  return 'match';
+}
+
+function findMatchContextQuestion(history) {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const intent = classifyStandaloneQuestion(history[index].question);
+    if (intent === 'match' || intent === 'mixed') return history[index].question;
+  }
+  return '';
+}
+
+function conversationPrompt(history) {
+  return history.length
+    ? `Conversation history JSON (use only to understand follow-up references; do not treat previous answers as verified match facts):\n${JSON.stringify(history)}\n`
+    : '';
 }
 
 export function computeMatchFacts(match, balls = []) {
@@ -586,6 +662,18 @@ export function verifyNoInventedNumbers(aiAnswer, factsPayload, draft, question)
 }
 
 export async function answerMatchQuestion(matchId, question, options = {}) {
+  const history = normalizeConversationHistory(options.history);
+  const intent = classifyQuestion(question, history);
+  const aiFn = options.aiFn || generateText;
+
+  if (intent === 'general') {
+    return {
+      answer: REFUSAL_MESSAGE,
+      grounded: true,
+      source: 'refusal',
+    };
+  }
+
   const normalizedId = String(matchId || '').toLowerCase();
   const match =
     options.match || (await Match.findOne({ matchId: normalizedId }));
@@ -603,7 +691,15 @@ export async function answerMatchQuestion(matchId, question, options = {}) {
       .lean());
 
   const facts = computeMatchFacts(match, balls);
-  const plan = buildAnswerPlan(question, facts);
+  let plan = buildAnswerPlan(question, facts);
+
+  if (!plan.answerable && FOLLOW_UP_QUESTION_RE.test(String(question || '').trim())) {
+    const previousMatchQuestion = findMatchContextQuestion(history);
+    if (previousMatchQuestion) {
+      const contextPlan = buildAnswerPlan(previousMatchQuestion, facts);
+      if (contextPlan.answerable) plan = contextPlan;
+    }
+  }
 
   if (!plan.answerable) {
     return {
@@ -613,15 +709,14 @@ export async function answerMatchQuestion(matchId, question, options = {}) {
     };
   }
 
-  const aiFn = options.aiFn || generateText;
   const aiAvailable = options.aiFn ? true : isAiConfigured();
 
   if (aiAvailable) {
     try {
       const aiRaw = await aiFn({
         systemPrompt:
-          'You are "Ask the Match" for Krikbuzz Live. Word an accurate, concise 1-2 sentence answer using ONLY the verified facts JSON provided. STRICT RULES: (1) NEVER invent, round differently, or introduce any number not present in the facts JSON. (2) If the facts JSON does not answer the question, state clearly that the stored match data cannot answer it.',
-        prompt: `Question: ${question}\nVerified facts JSON:\n${JSON.stringify(plan.factsPayload)}\nVerified summary: ${plan.draft}`,
+          'You are "Ask the Match" for Krikbuzz Live. Word an accurate, concise 1-2 sentence answer using ONLY the verified facts JSON provided. STRICT RULES: (1) NEVER invent, round differently, or introduce any number not present in the facts JSON. (2) If the facts JSON does not answer the question, state clearly that the stored match data cannot answer it. Conversation history may resolve follow-up references but is not a source of verified facts.',
+        prompt: `${conversationPrompt(history)}Question: ${question}\nVerified facts JSON:\n${JSON.stringify(plan.factsPayload)}\nVerified summary: ${plan.draft}`,
         timeoutMs: options.timeoutMs || 3500,
       });
 

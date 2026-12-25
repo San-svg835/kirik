@@ -448,8 +448,8 @@ export default function App() {
     }
   }
 
-  async function handleAskMatch(question, matchId = 'demo') {
-    return api.askMatch(matchId, question);
+  async function handleAskMatch(question, matchId = 'demo', history = []) {
+    return api.askMatch(matchId, question, history);
   }
 
   async function handleSendChat(text, extras = {}) {

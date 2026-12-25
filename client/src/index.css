@@ -190,6 +190,41 @@ html.dark {
     outline-offset: 4px;
   }
 
+  .ai-match-label {
+    z-index: 2;
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
+    justify-content: center;
+    padding: 0.55rem 0.8rem;
+    border: 1px solid var(--kb-border);
+    border-radius: 9999px;
+    background-color: var(--kb-card);
+    color: var(--kb-text);
+    box-shadow: 0 7px 20px rgba(14, 8, 24, 0.2);
+    font-size: 0.75rem;
+    font-weight: 650;
+    line-height: 1;
+    white-space: nowrap;
+    transition:
+      transform 180ms ease,
+      border-color 180ms ease,
+      box-shadow 180ms ease,
+      background-color 180ms ease;
+  }
+
+  .ai-match-label:hover {
+    transform: translateY(-2px);
+    border-color: #a78bfa;
+    background-color: var(--kb-surface);
+    box-shadow: 0 9px 24px rgba(111, 69, 184, 0.28);
+  }
+
+  .ai-match-label:focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 3px;
+  }
+
   .ai-match-orb-small {
     width: 34px;
     height: 34px;
@@ -366,6 +401,7 @@ html.dark {
   }
 
   .ai-match-orb,
+  .ai-match-label,
   .ai-match-panel {
     transition-duration: 1ms;
   }

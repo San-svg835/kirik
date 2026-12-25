@@ -327,3 +327,74 @@ test('answerMatchQuestion rejects AI output that invents numbers and falls back 
   assert.equal(facts.topBatter.name, 'Rohit Sharma');
   assert.equal(facts.topBatter.runs, 4);
 });
+
+test('general cricket questions are refused without querying match data or invoking AI', async () => {
+  const originalFindOne = Match.findOne;
+  let aiCalled = false;
+  Match.findOne = async () => {
+    throw new Error('General questions must not read match data');
+  };
+
+  try {
+    const result = await answerMatchQuestion('missing-match', 'What is a yorker?', {
+      aiFn: async () => {
+        aiCalled = true;
+        return 'A yorker is a delivery aimed at the batter’s feet or the base of the stumps.';
+      },
+    });
+
+    assert.equal(result.source, 'refusal');
+    assert.match(result.answer, /cannot answer/i);
+    assert.equal(aiCalled, false);
+  } finally {
+    Match.findOne = originalFindOne;
+  }
+});
+test('mixed questions only receive answers supported by stored match facts', async () => {
+  await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 4, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+  let aiRequest;
+
+  const result = await answerMatchQuestion(
+    'demo',
+    'Explain powerplay rules and what is the current score?',
+    {
+      aiFn: async (requestOptions) => {
+        aiRequest = requestOptions;
+        return 'The current score is 4/0 after 0.1 overs.';
+      },
+    }
+  );
+
+  assert.equal(result.source, 'ai');
+  assert.match(result.answer, /4\/0/);
+  assert.match(aiRequest.systemPrompt, /ONLY the verified facts JSON/i);
+  assert.match(aiRequest.prompt, /"inn1"/);
+});
+
+test('match follow-ups use prior question context while preserving database errors', async () => {
+  await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 4, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+
+  const followUp = await answerMatchQuestion('demo', 'Why is that important?', {
+    history: [{ question: 'What is the current score?', answer: 'The score is 4/0.' }],
+    aiFn: async () => 'That score gives the batting side a positive start at 4/0.',
+  });
+  assert.equal(followUp.source, 'ai');
+  assert.match(followUp.answer, /4\/0/);
+
+  const originalFindOne = Match.findOne;
+  Match.findOne = async () => {
+    throw new Error('database unavailable');
+  };
+  try {
+    await assert.rejects(
+      answerMatchQuestion('demo', 'What is the current score?'),
+      /database unavailable/
+    );
+  } finally {
+    Match.findOne = originalFindOne;
+  }
+});

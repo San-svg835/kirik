@@ -48,7 +48,11 @@ export function AskMatchPanel({ matchId = 'demo', onAsk }) {
     setAsking(true);
     setError('');
     try {
-      const res = await onAsk(cleaned, matchId);
+      const history = qaHistory
+        .slice(0, 6)
+        .reverse()
+        .map(({ question, answer }) => ({ question, answer }));
+      const res = await onAsk(cleaned, matchId, history);
       setQaHistory((prev) => [
         { id: `${Date.now()}-${prev.length}`, question: cleaned, answer: res.answer },
         ...prev,

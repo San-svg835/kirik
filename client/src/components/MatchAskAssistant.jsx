@@ -5,6 +5,9 @@ import { AskMatchPanel } from './AskMatchPanel.jsx';
 const ORB_SIZE = 56;
 const PANEL_WIDTH = 340;
 const POSITION_KEY = 'krikbuzz_ai_orb_position';
+const LABEL_WIDTH = 184;
+const LABEL_HEIGHT = 32;
+const LABEL_GAP = 8;
 
 function CricketBallOrb() {
   return (
@@ -37,8 +40,12 @@ export function MatchAskAssistant({ matchId = 'demo', onAsk }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState(null);
   const [dragging, setDragging] = useState(false);
+  const [labelWidth, setLabelWidth] = useState(0);
+  const [panelBounds, setPanelBounds] = useState(null);
   const dragRef = useRef(null);
   const didDragRef = useRef(false);
+  const labelRef = useRef(null);
+  const panelRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -54,6 +61,38 @@ export function MatchAskAssistant({ matchId = 'demo', onAsk }) {
       // Ignore an unavailable or malformed saved position.
     }
   }, []);
+
+  useEffect(() => {
+    if (labelRef.current) {
+      setLabelWidth(labelRef.current.getBoundingClientRect().width);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !panelRef.current) {
+      setPanelBounds(null);
+      return undefined;
+    }
+
+    const updateBounds = () => {
+      const rect = panelRef.current?.getBoundingClientRect();
+      if (rect) {
+        setPanelBounds({ right: rect.right, top: rect.top });
+      }
+    };
+    updateBounds();
+    const boundsTimeout = window.setTimeout(updateBounds, 250);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateBounds);
+    observer?.observe(panelRef.current);
+    window.addEventListener('resize', updateBounds);
+
+    return () => {
+      window.clearTimeout(boundsTimeout);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateBounds);
+    };
+  }, [open, position?.x, position?.y]);
 
   function getDefaultPosition() {
     const right = window.innerWidth >= 1024 ? 24 : 16;
@@ -78,6 +117,10 @@ export function MatchAskAssistant({ matchId = 'demo', onAsk }) {
     } catch {
       // The orb remains movable when browser storage is unavailable.
     }
+  }
+
+  function openAssistant() {
+    setOpen(true);
   }
 
   function handlePointerDown(event) {
@@ -164,6 +207,28 @@ export function MatchAskAssistant({ matchId = 'demo', onAsk }) {
         bottom: 'auto',
       }
     : undefined;
+  let labelStyle;
+  if (position) {
+    const pillWidth = labelWidth || LABEL_WIDTH;
+    const placeAbove = position.y >= LABEL_HEIGHT + LABEL_GAP + 8;
+    labelStyle = {
+      left: `max(8px, min(${position.x + ORB_SIZE - pillWidth}px, calc(100vw - ${pillWidth}px)))`,
+      top: placeAbove
+        ? `max(8px, min(${position.y - LABEL_HEIGHT - LABEL_GAP}px, calc(100dvh - ${ORB_SIZE + LABEL_GAP + LABEL_HEIGHT}px)))`
+        : `max(8px, min(${position.y + ORB_SIZE + LABEL_GAP}px, calc(100dvh - ${LABEL_HEIGHT + 8}px)))`,
+      right: 'auto',
+      bottom: 'auto',
+    };
+  }
+  if (open && panelBounds) {
+    const pillWidth = labelWidth || LABEL_WIDTH;
+    labelStyle = {
+      left: `max(8px, min(${panelBounds.right - pillWidth}px, calc(100vw - ${pillWidth}px)))`,
+      top: `${Math.max(8, panelBounds.top - LABEL_HEIGHT - LABEL_GAP)}px`,
+      right: 'auto',
+      bottom: 'auto',
+    };
+  }
   let panelStyle;
   if (visiblePosition) {
     const viewportWidth = window.innerWidth;
@@ -199,6 +264,20 @@ export function MatchAskAssistant({ matchId = 'demo', onAsk }) {
   return (
     <div className="pointer-events-none fixed inset-0 z-50" onKeyDown={handleKeyDown}>
       <button
+        ref={labelRef}
+        type="button"
+        onClick={openAssistant}
+        style={labelStyle}
+        className={`ai-match-label pointer-events-auto ${
+          visiblePosition
+            ? 'fixed'
+            : 'fixed right-4 bottom-36 lg:right-6 lg:bottom-[5.5rem]'
+        }`}
+        aria-label="Got a cricket question? Open AI Match Ask"
+      >
+        Got a cricket question?
+      </button>
+      <button
         type="button"
         onClick={handleOrbClick}
         onKeyDown={handleOrbKeyDown}
@@ -220,6 +299,7 @@ export function MatchAskAssistant({ matchId = 'demo', onAsk }) {
       </button>
 
       <section
+        ref={panelRef}
         id="ai-match-ask-panel"
         className={`ai-match-panel fixed bottom-36 right-4 w-[calc(100vw-2rem)] max-w-[340px] lg:bottom-20 lg:right-6 ${
           open ? 'ai-match-panel-open' : ''
