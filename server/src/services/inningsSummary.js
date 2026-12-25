@@ -46,7 +46,20 @@ export function buildInningsHighlightFacts(match, inningsBalls, inningsNumber) {
 }
 
 export function buildTemplateInningsSummary(f) {
-  const summary = `${f.battingTeam} finished innings ${f.innings} at ${f.runs}/${f.wickets} in ${f.overs} overs (RR ${f.runRate}).`;
+  const summaryParts = [
+    `${f.battingTeam} closed innings ${f.innings} on ${f.runs}/${f.wickets} from ${f.overs} overs (run rate ${f.runRate})`,
+  ];
+  if (f.topBatter) {
+    summaryParts.push(
+      `${f.topBatter.name} led the scoring with ${f.topBatter.runs} from ${f.topBatter.ballsFaced} balls`
+    );
+  }
+  if (f.highestScoringOver) {
+    summaryParts.push(
+      `the busiest over was over ${f.highestScoringOver.over}, which produced ${f.highestScoringOver.runs}`
+    );
+  }
+  const summary = `${summaryParts.join('; ')}.`;
 
   const h1 = f.topBatter
     ? `Top scorer: ${f.topBatter.name} made ${f.topBatter.runs} off ${f.topBatter.ballsFaced} balls (${f.topBatter.fours} fours, ${f.topBatter.sixes} sixes).`
@@ -91,7 +104,7 @@ export async function generateAndSaveInningsSummary(match, inningsNumber, option
     try {
       const raw = await aiFn({
         systemPrompt:
-          'You summarize a completed cricket innings using ONLY the provided facts JSON. Return strict JSON: {"summary":"one sentence","highlights":["point 1","point 2","point 3"]}. Never invent numbers.',
+          'You are an experienced cricket match summarizer. Write a lively, clear one-sentence recap and exactly three concise turning-point highlights. Use ONLY the supplied innings facts: never invent a wicket, run, partnership, player performance, or event. Keep every name and number exactly grounded in the JSON. Return strict JSON: {"summary":"one sentence","highlights":["point 1","point 2","point 3"]}.',
         prompt: `Innings facts JSON:\n${JSON.stringify(facts)}`,
         timeoutMs: options.timeoutMs || 4000,
       });

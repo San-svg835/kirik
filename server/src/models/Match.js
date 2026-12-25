@@ -59,6 +59,15 @@ const playerOfTheMatchSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const currentPlayersSchema = new mongoose.Schema(
+  {
+    striker: { type: String, default: '' },
+    nonStriker: { type: String, default: '' },
+    bowler: { type: String, default: '' },
+  },
+  { _id: false }
+);
+
 const matchSchema = new mongoose.Schema(
   {
     matchId: {
@@ -102,6 +111,7 @@ const matchSchema = new mongoose.Schema(
     nonStrikerIndex: { type: Number, default: 1 },
     nextBatterIndex: { type: Number, default: 2 },
     bowlerIndex: { type: Number, default: 0 },
+    currentPlayers: { type: currentPlayersSchema, default: () => ({}) },
     batterScoreCycleId: { type: Number, default: 0 },
     batterScoreInnings: { type: Number, default: 0 },
     batterScores: { type: [batterScoreSchema], default: [] },
@@ -139,6 +149,7 @@ matchSchema.methods.toPublicJSON = function toPublicJSON() {
     simulationSpeedMs: this.simulationSpeedMs || 2500,
     lastBallAt: this.lastBallAt,
     scores: this.scores,
+    currentPlayers: this.currentPlayers || { striker: '', nonStriker: '', bowler: '' },
   };
 };
 

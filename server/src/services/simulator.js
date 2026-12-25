@@ -38,6 +38,14 @@ function emitEvent(event) {
   }
 }
 
+function getCurrentPlayers(match, battingSquad, bowlingSquad) {
+  return {
+    striker: battingSquad.batters[match.batterIndex % battingSquad.batters.length] || '',
+    nonStriker: battingSquad.batters[match.nonStrikerIndex % battingSquad.batters.length] || '',
+    bowler: bowlingSquad.bowlers[match.bowlerIndex % bowlingSquad.bowlers.length] || '',
+  };
+}
+
 const MATCH_PRESETS = {
   demo: {
     matchId: 'demo',
@@ -113,6 +121,11 @@ export async function ensureDemoMatch(targetId = 'demo') {
       nonStrikerIndex: 1,
       nextBatterIndex: 2,
       bowlerIndex: 0,
+      currentPlayers: {
+        striker: DEMO_SQUADS[preset.teamA.shortName].batters[0],
+        nonStriker: DEMO_SQUADS[preset.teamA.shortName].batters[1],
+        bowler: DEMO_SQUADS[preset.teamB.shortName].bowlers[0],
+      },
     });
   } else {
     let lineupUpdated = false;
@@ -137,6 +150,27 @@ export async function ensureDemoMatch(targetId = 'demo') {
       lineupUpdated = true;
     }
     if (lineupUpdated) await match.save();
+  }
+
+  if (match.phase === 'playing') {
+    const currentScore = match.scores.find((score) => score.innings === match.innings);
+    const battingSquad =
+      DEMO_SQUADS[currentScore?.battingTeam] ||
+      DEMO_SQUADS[match.innings === 2 ? match.teamB.shortName : match.teamA.shortName];
+    const bowlingSquad =
+      DEMO_SQUADS[currentScore?.bowlingTeam] ||
+      DEMO_SQUADS[match.innings === 2 ? match.teamA.shortName : match.teamB.shortName];
+    if (battingSquad && bowlingSquad) {
+      const currentPlayers = getCurrentPlayers(match, battingSquad, bowlingSquad);
+      if (
+        match.currentPlayers?.striker !== currentPlayers.striker ||
+        match.currentPlayers?.nonStriker !== currentPlayers.nonStriker ||
+        match.currentPlayers?.bowler !== currentPlayers.bowler
+      ) {
+        match.currentPlayers = currentPlayers;
+        await match.save();
+      }
+    }
   }
   return match;
 }
@@ -320,6 +354,9 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     match.oversLimit,
     match.innings === 2 ? match.target : null
   );
+  match.currentPlayers = endCheck.ended
+    ? { striker: '', nonStriker: '', bowler: '' }
+    : getCurrentPlayers(match, battingSquad, bowlingSquad);
 
   if (endCheck.ended) {
     if (match.innings === 1) {
@@ -371,8 +408,10 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     commentary: ball.commentary,
     scoreboard: ball.scoreboard,
     statusText: match.statusText,
+    currentPlayers: match.currentPlayers,
     phase: match.phase,
     target: match.target,
+    oversLimit: match.oversLimit,
     simulatorEnabled: match.simulatorEnabled,
     createdAt: ball.createdAt,
   };

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, Mic, Send } from 'lucide-react';
+import { Mic, Send } from 'lucide-react';
 
 const QUICK_QUESTIONS = [
   'What is the current score and run rate?',
@@ -68,11 +68,7 @@ export function AskMatchPanel({ matchId = 'demo', onAsk }) {
 
   return (
     <section className="space-y-3" aria-label="Ask the Match AI">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Bot className="h-5 w-5 text-kb-primary" aria-hidden="true" />
-          <h3 className="text-base font-bold text-kb-text">Ask the Match</h3>
-        </div>
+      <div className="flex justify-end">
         <span className="rounded-full border border-kb-border bg-kb-secondary px-2.5 py-0.5 text-[11px] font-medium text-kb-text">
           Fact-grounded AI
         </span>

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
-  Bot,
   Compass,
   Download,
   Home,
@@ -23,11 +22,11 @@ import {
 import { useAuth } from './context/AuthContext.jsx';
 import { useTheme } from './context/ThemeContext.jsx';
 import { AuthCard } from './components/AuthCard.jsx';
+import { MatchAskAssistant } from './components/MatchAskAssistant.jsx';
 import { LiveMatchCard } from './components/LiveMatchCard.jsx';
 import { PredictionsPanel } from './components/PredictionsPanel.jsx';
 import { LeaderboardCard } from './components/LeaderboardCard.jsx';
 import { ChatRoom } from './components/ChatRoom.jsx';
-import { AskMatchPanel } from './components/AskMatchPanel.jsx';
 import { PollsPanel } from './components/PollsPanel.jsx';
 import { DiscoveryPanel } from './components/DiscoveryPanel.jsx';
 import { InsightsPanel } from './components/InsightsPanel.jsx';
@@ -56,7 +55,6 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
   const [installFeedback, setInstallFeedback] = useState('');
   const scorecardRefreshTimerRef = useRef(null);
@@ -133,13 +131,10 @@ export default function App() {
     setTimeout(() => setInstallFeedback(''), 5000);
   }
 
-  // Close mobile drawer or AI modal on Escape
+  // Close the mobile navigation drawer on Escape.
   useEffect(() => {
     function onKeyDown(e) {
-      if (e.key === 'Escape') {
-        setDrawerOpen(false);
-        setAiModalOpen(false);
-      }
+      if (e.key === 'Escape') setDrawerOpen(false);
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -348,7 +343,7 @@ export default function App() {
                   .catch((err) => {
                     if (active) setMatchError(err.message || 'Unable to refresh scorecard');
                   });
-              }, 15000);
+              }, 3000);
             }
             setBalls((prev) =>
               prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
@@ -375,6 +370,7 @@ export default function App() {
                 phase: msg.phase ?? prev.phase,
                 target: msg.target !== undefined ? msg.target : prev.target,
                 statusText: msg.statusText ?? prev.statusText,
+                currentPlayers: msg.currentPlayers ?? prev.currentPlayers,
                 scores: nextScores,
               };
             });
@@ -1334,38 +1330,7 @@ export default function App() {
         )}
       </nav>
 
-      {/* Global Persistent Floating AI Match Ask Button */}
-      <button
-        type="button"
-        onClick={() => setAiModalOpen(true)}
-        aria-label="Open AI Match Ask assistant"
-        className="fixed bottom-16 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-kb-accent px-4 py-3 text-xs font-bold text-kb-accent-fg shadow-lg transition hover:brightness-105 lg:bottom-6 lg:right-6"
-      >
-        <Bot className="h-4 w-4" aria-hidden="true" />
-        <span>AI Ask</span>
-      </button>
-
-      {/* AI Match Ask Modal */}
-      {aiModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Ask the Match AI"
-        >
-          <div className="kb-card relative w-full max-w-lg p-5 sm:p-6">
-            <button
-              type="button"
-              onClick={() => setAiModalOpen(false)}
-              aria-label="Close AI assistant"
-              className="absolute right-4 top-4 rounded-lg border border-kb-border bg-kb-surface p-1.5 text-kb-muted hover:text-kb-text"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <AskMatchPanel matchId={demoMatch?.id || 'demo'} onAsk={handleAskMatch} />
-          </div>
-        </div>
-      )}
+      <MatchAskAssistant matchId={demoMatch?.id || 'demo'} onAsk={handleAskMatch} />
     </div>
   );
 }

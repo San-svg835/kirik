@@ -42,9 +42,13 @@ export function AuthProvider({ children }) {
     return res.user;
   }, []);
 
-  const login = useCallback(async ({ email, password }) => {
+  const login = useCallback(async ({ email, password, requiredRole }) => {
     setError('');
     const res = await api.login({ email, password });
+    if (requiredRole && res.user?.role !== requiredRole) {
+      setStoredToken('');
+      throw new Error('This account does not have admin privileges.');
+    }
     setStoredToken(res.token);
     setUser(res.user);
     return res.user;

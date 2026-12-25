@@ -56,6 +56,7 @@ function wrapMatch(data) {
         phase: this.phase,
         target: this.target,
         statusText: this.statusText,
+        currentPlayers: this.currentPlayers,
         simulatorEnabled: this.simulatorEnabled,
         scores: this.scores,
       };
@@ -221,6 +222,26 @@ test('ensureDemoMatch backfills the recorded 11-player lineups', async () => {
 
   assert.equal(match.teamA.playingXI.length, 11);
   assert.equal(match.teamB.playingXI.length, 11);
+});
+
+test('live match publishes the current striker, non-striker, and bowler from simulator state', async () => {
+  const match = memoryMatches.get('demo');
+  assert.deepEqual(match.currentPlayers, {
+    striker: 'Rohit Sharma',
+    nonStriker: 'Yashasvi Jaiswal',
+    bowler: 'Mitchell Starc',
+  });
+
+  const result = await advanceMatchOnce('demo', {
+    outcome: { runsOffBat: 1, extras: { type: 'none', runs: 0 }, isWicket: false, wicketKind: null },
+  });
+
+  assert.deepEqual(result.ball.currentPlayers, {
+    striker: 'Yashasvi Jaiswal',
+    nonStriker: 'Rohit Sharma',
+    bowler: 'Mitchell Starc',
+  });
+  assert.deepEqual(result.match.currentPlayers, result.ball.currentPlayers);
 });
 
 test('simulator never resets seq across cycle restarts', async () => {

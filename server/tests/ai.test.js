@@ -132,7 +132,7 @@ after(() => {
   Ball.updateOne = orig.ballUpdateOne;
 });
 
-test('extractBallDataForCommentary excludes match scoreboard and includes only single-ball data', () => {
+test('extractBallDataForCommentary includes the delivery and verified live scoreboard context', () => {
   const ballOnly = extractBallDataForCommentary({
     seq: 4,
     innings: 1,
@@ -149,7 +149,13 @@ test('extractBallDataForCommentary excludes match scoreboard and includes only s
     scoreboard: { runs: 100, wickets: 2, overs: '10.0', runRate: 10 },
   });
 
-  assert.equal(ballOnly.scoreboard, undefined);
+  assert.deepEqual(ballOnly.scoreboard, {
+    runs: 100,
+    wickets: 2,
+    legalBalls: 0,
+    overs: '10.0',
+    runRate: 10,
+  });
   assert.equal(ballOnly.batter, 'Rohit Sharma');
   assert.equal(ballOnly.runsOffBat, 6);
 });
@@ -183,6 +189,37 @@ test('generateBallCommentary uses AI one-liner when available and falls back to 
   });
   assert.equal(fallback.source, 'template');
   assert.equal(fallback.commentary, buildTemplateCommentary(ball));
+});
+
+test('commentary adds verified chase pressure and rejects invented wickets or boundaries', async () => {
+  const ball = {
+    seq: 115,
+    innings: 2,
+    over: 18,
+    ballInOver: 1,
+    isLegal: true,
+    batter: 'Rohit Sharma',
+    bowler: 'Mitchell Starc',
+    runs: 4,
+    runsOffBat: 4,
+    extras: { type: 'none', runs: 0 },
+    isWicket: false,
+    wicket: null,
+    scoreboard: { runs: 170, wickets: 7, legalBalls: 109, overs: '18.1', runRate: 9.36 },
+    target: 181,
+    oversLimit: 20,
+    phase: 'playing',
+  };
+
+  const template = buildTemplateCommentary(ball);
+  assert.match(template, /FOUR!/);
+  assert.match(template, /11 needed from 11 balls/);
+
+  const aiResult = await generateBallCommentary(ball, {
+    aiFn: async () => 'WICKET! Rohit is caught, and a six changes the match!',
+  });
+  assert.equal(aiResult.source, 'template');
+  assert.doesNotMatch(aiResult.commentary, /WICKET|caught|\bSIX\b/);
 });
 
 test('simulator emits type: "ball" first, then a separate type: "commentary" linked by seq', async () => {

@@ -8,6 +8,7 @@ process.env.JWT_SECRET = 'test-jwt-secret-phase12';
 const { createApp } = await import('../src/app.js');
 const { Match } = await import('../src/models/Match.js');
 const { Ball } = await import('../src/models/Ball.js');
+const { buildMatchReview } = await import('../src/services/matchInsights.js');
 
 const orig = {};
 let app;
@@ -47,6 +48,33 @@ test('GET /api/matches/demo/insights labels estimates clearly and avoids claimin
   assert.match(res.body.estimates.label, /not a trained/i);
   assert.equal(res.body.estimates.projectedInningsTotal, 200);
   assert.equal(res.body.dls.available, false);
+});
+
+test('match review summarizes recorded innings and exact live chase requirements', () => {
+  assert.equal(
+    buildMatchReview(sampleMatch).summary,
+    'IND are 50/1 after 5.0 overs, scoring at 10 runs per over.'
+  );
+
+  const chase = {
+    ...sampleMatch,
+    innings: 2,
+    target: 181,
+    scores: [
+      sampleMatch.scores[0],
+      {
+        innings: 2,
+        battingTeam: 'AUS',
+        bowlingTeam: 'IND',
+        runs: 170,
+        wickets: 7,
+        legalBalls: 114,
+        overs: '19.0',
+        runRate: 8.95,
+      },
+    ],
+  };
+  assert.match(buildMatchReview(chase).summary, /11 needed from 6 balls to reach 181/);
 });
 
 test('POST /api/matches/demo/dls refuses to invent a formula (501)', async () => {

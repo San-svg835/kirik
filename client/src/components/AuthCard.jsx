@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { KrikbuzzLogo } from './KrikbuzzLogo.jsx';
 
 export function AuthCard({ onSuccess }) {
-  const { login, signup, logout } = useAuth();
+  const { login, signup } = useAuth();
   const [mode, setMode] = useState('login'); // 'login' | 'admin' | 'signup'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -29,13 +29,18 @@ export function AuthCard({ onSuccess }) {
       if (mode === 'signup') {
         authedUser = await signup({ name, email, password });
       } else {
-        authedUser = await login({ email, password });
-        if (mode === 'admin' && authedUser?.role !== 'admin') {
-          await logout();
-          setFormError('This account does not have admin privileges.');
-          return;
-        }
+        authedUser = await login({
+          email,
+          password,
+          requiredRole: mode === 'admin' ? 'admin' : undefined,
+        });
       }
+      setName('');
+      setEmail('');
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setFormError('');
       onSuccess?.(authedUser);
     } catch (err) {
       setFormError(err.message || 'Authentication failed');

@@ -39,6 +39,72 @@ function PlayerNames({ players, emptyText }) {
   );
 }
 
+function CurrentPlayerDetails({ isBatting, currentPlayers, battingStats, bowlingStats }) {
+  if (isBatting) {
+    const batters = [
+      { name: currentPlayers?.striker, isStriker: true },
+      { name: currentPlayers?.nonStriker, isStriker: false },
+    ].filter((player) => player.name);
+
+    if (batters.length === 0) {
+      return <p className="mt-2 text-[11px] text-kb-muted">Current batting details are not recorded.</p>;
+    }
+
+    return (
+      <div className="mt-2 space-y-1.5">
+        {batters.map(({ name, isStriker }) => {
+          const stats = battingStats.find((batter) => batter.name === name) || {};
+          return (
+            <div
+              key={name}
+              className={`rounded-lg border px-2.5 py-1.5 text-left ${
+                isStriker
+                  ? 'border-kb-accent/60 bg-kb-accent/10'
+                  : 'border-kb-border bg-kb-card/60'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-x-2">
+                <span className="font-semibold text-kb-text">{name}</span>
+                {isStriker ? (
+                  <span className="rounded-full bg-kb-accent px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-kb-accent-fg">
+                    STRIKER
+                  </span>
+                ) : (
+                  <span className="text-[9px] font-semibold uppercase tracking-wide text-kb-muted">
+                    Non-striker
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 tabular-nums text-[10px] text-kb-muted">
+                {stats.runs || 0} ({stats.balls || 0}) · {stats.fours || 0}×4 · {stats.sixes || 0}×6 · SR {Number(stats.strikeRate || 0).toFixed(2)}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const name = currentPlayers?.bowler;
+  if (!name) {
+    return <p className="mt-2 text-[11px] text-kb-muted">Current bowling details are not recorded.</p>;
+  }
+  const stats = bowlingStats.find((bowler) => bowler.name === name) || {};
+  return (
+    <div className="mt-2 rounded-lg border border-kb-primary/40 bg-kb-primary/5 px-2.5 py-1.5 text-left">
+      <div className="flex flex-wrap items-center gap-x-2">
+        <span className="font-semibold text-kb-text">{name}</span>
+        <span className="rounded-full bg-kb-primary px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-kb-primary-fg">
+          BOWLING
+        </span>
+      </div>
+      <p className="mt-0.5 tabular-nums text-[10px] text-kb-muted">
+        {stats.overs || '0.0'} ov · {stats.maidens || 0} M · {stats.runsConceded || 0} R · {stats.wickets || 0} W · Econ {Number(stats.economy || 0).toFixed(2)}
+      </p>
+    </div>
+  );
+}
+
 function isTeamName(candidate, team) {
   const normalizedCandidate = String(candidate || '').trim().toLowerCase();
   return [team?.name, team?.shortName]
@@ -67,6 +133,12 @@ export function LiveMatchCard({
   const inn2 = match.scores?.find((s) => s.innings === 2);
   const activeScore = match.innings === 2 ? inn2 || inn1 : inn1;
   const matchInnings = scorecard?.innings || [];
+  const currentInnings = matchInnings.find((innings) => innings.innings === match.innings);
+  const activeBattingTeam =
+    currentInnings?.battingTeam ||
+    (match.innings === 2 ? match.teamB?.shortName : match.teamA?.shortName);
+  const currentBattingStats = currentInnings?.batting || [];
+  const currentBowlingStats = currentInnings?.bowling || [];
   const teamSquads = [match.teamA, match.teamB].filter(Boolean).map((team) => {
     const battingInnings = matchInnings.find((inn) => isTeamName(inn.battingTeam, team));
     const bowlingInnings = matchInnings.find((inn) => isTeamName(inn.bowlingTeam, team));
@@ -111,19 +183,27 @@ export function LiveMatchCard({
 
         <div className="grid items-center gap-4 rounded-xl border border-kb-border bg-kb-surface p-4 sm:grid-cols-3">
           {/* Team A */}
-          <div className="flex items-center gap-3">
-            <TeamFlag code={match.teamA?.shortName} name={match.teamA?.name} size="lg" />
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-kb-muted">
-                {match.teamA?.name}
-              </p>
-              <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
-                {inn1 ? `${inn1.runs}/${inn1.wickets}` : '0/0'}
-              </p>
-              <p className="text-xs text-kb-muted">
-                ({inn1 ? inn1.overs : '0.0'} ov) · RR {inn1 ? inn1.runRate.toFixed(2) : '0.00'}
-              </p>
+          <div>
+            <div className="flex items-center gap-3">
+              <TeamFlag code={match.teamA?.shortName} name={match.teamA?.name} size="lg" />
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-kb-muted">
+                  {match.teamA?.name}
+                </p>
+                <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
+                  {inn1 ? `${inn1.runs}/${inn1.wickets}` : '0/0'}
+                </p>
+                <p className="text-xs text-kb-muted">
+                  ({inn1 ? inn1.overs : '0.0'} ov) · RR {inn1 ? inn1.runRate.toFixed(2) : '0.00'}
+                </p>
+              </div>
             </div>
+            <CurrentPlayerDetails
+              isBatting={isTeamName(activeBattingTeam, match.teamA)}
+              currentPlayers={match.currentPlayers}
+              battingStats={currentBattingStats}
+              bowlingStats={currentBowlingStats}
+            />
           </div>
 
           {/* Center Status */}
@@ -137,21 +217,29 @@ export function LiveMatchCard({
           </div>
 
           {/* Team B */}
-          <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-right">
-            <TeamFlag code={match.teamB?.shortName} name={match.teamB?.name} size="lg" />
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-kb-muted">
-                {match.teamB?.name}
-              </p>
-              <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
-                {inn2 ? `${inn2.runs}/${inn2.wickets}` : 'Yet to bat'}
-              </p>
-              {inn2 && (
-                <p className="text-xs text-kb-muted">
-                  ({inn2.overs} ov) · RR {inn2.runRate.toFixed(2)}
+          <div>
+            <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-right">
+              <TeamFlag code={match.teamB?.shortName} name={match.teamB?.name} size="lg" />
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-kb-muted">
+                  {match.teamB?.name}
                 </p>
-              )}
+                <p className="text-2xl font-extrabold text-kb-text sm:text-3xl">
+                  {inn2 ? `${inn2.runs}/${inn2.wickets}` : 'Yet to bat'}
+                </p>
+                {inn2 && (
+                  <p className="text-xs text-kb-muted">
+                    ({inn2.overs} ov) · RR {inn2.runRate.toFixed(2)}
+                  </p>
+                )}
+              </div>
             </div>
+            <CurrentPlayerDetails
+              isBatting={isTeamName(activeBattingTeam, match.teamB)}
+              currentPlayers={match.currentPlayers}
+              battingStats={currentBattingStats}
+              bowlingStats={currentBowlingStats}
+            />
           </div>
         </div>
 

@@ -119,4 +119,254 @@ html.dark {
   .kb-input:focus {
     border-color: var(--kb-accent);
   }
+
+  .ai-match-orb {
+    isolation: isolate;
+    position: relative;
+    display: inline-flex;
+    width: 56px;
+    height: 56px;
+    align-items: center;
+    justify-content: center;
+    overflow: visible;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    box-shadow: 0 0 16px rgba(151, 87, 255, 0.2);
+    transition: transform 220ms ease, box-shadow 220ms ease;
+    user-select: none;
+  }
+
+  .ai-match-orb::before,
+  .ai-match-orb::after {
+    position: absolute;
+    inset: -38%;
+    z-index: 0;
+    border-radius: 50%;
+    content: '';
+    filter: blur(11px);
+    pointer-events: none;
+    mix-blend-mode: screen;
+    opacity: 0.82;
+    transition: opacity 220ms ease, filter 220ms ease;
+  }
+
+  .ai-match-orb::before {
+    background:
+      radial-gradient(ellipse at 31% 39%, rgba(195, 151, 255, 0.82), transparent 55%),
+      radial-gradient(ellipse at 67% 64%, rgba(115, 70, 210, 0.72), transparent 60%);
+    animation: ai-purple-fog-drift 10s ease-in-out infinite alternate;
+  }
+
+  .ai-match-orb::after {
+    background:
+      radial-gradient(ellipse at 72% 34%, rgba(170, 121, 255, 0.74), transparent 52%),
+      radial-gradient(ellipse at 34% 73%, rgba(91, 54, 185, 0.68), transparent 58%);
+    animation: ai-purple-fog-swirl 14s ease-in-out infinite alternate;
+  }
+
+  button.ai-match-orb:hover {
+    transform: scale(1.08);
+    box-shadow: 0 0 23px rgba(151, 87, 255, 0.44);
+  }
+
+  button.ai-match-orb:hover::before,
+  button.ai-match-orb:hover::after {
+    opacity: 0.98;
+    filter: blur(15px);
+  }
+
+  button.ai-match-orb:hover .ai-cricket-ball-leather {
+    box-shadow:
+      inset 2px 3px 5px rgba(255, 232, 215, 0.42),
+      inset -5px -7px 10px rgba(48, 0, 8, 0.78),
+      0 0 18px rgba(183, 139, 255, 0.55),
+      0 5px 12px rgba(35, 0, 5, 0.45);
+  }
+
+  button.ai-match-orb:focus-visible {
+    outline: 2px solid #c4a5ff;
+    outline-offset: 4px;
+  }
+
+  .ai-match-orb-small {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 auto;
+    cursor: default;
+  }
+
+  .ai-cricket-ball {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+
+  .ai-cricket-ball-leather {
+    position: absolute;
+    inset: 4px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 197, 182, 0.58);
+    border-radius: 50%;
+    background:
+      radial-gradient(ellipse at 28% 17%, rgba(255, 192, 174, 0.78), transparent 36%),
+      radial-gradient(ellipse at 73% 83%, rgba(58, 0, 8, 0.8), transparent 54%),
+      linear-gradient(135deg, #b91927 0%, #e02b37 37%, #a80e1b 72%, #5a0710 100%);
+    box-shadow:
+      inset 2px 3px 5px rgba(255, 232, 215, 0.35),
+      inset -5px -7px 10px rgba(48, 0, 8, 0.74),
+      0 3px 8px rgba(35, 0, 5, 0.42);
+    transition: box-shadow 220ms ease;
+  }
+
+  .ai-cricket-ball-leather::before,
+  .ai-cricket-ball-leather::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    content: '';
+    pointer-events: none;
+  }
+
+  .ai-cricket-ball-leather::before {
+    z-index: 1;
+    background: repeating-linear-gradient(
+      118deg,
+      rgba(255, 223, 208, 0.1) 0 0.45px,
+      transparent 0.65px 2.5px
+    );
+    opacity: 0.32;
+    mix-blend-mode: soft-light;
+  }
+
+  .ai-cricket-ball-leather::after {
+    z-index: 2;
+    background:
+      radial-gradient(ellipse at 31% 17%, rgba(255, 245, 232, 0.34), transparent 42%),
+      linear-gradient(135deg, transparent 45%, rgba(40, 0, 5, 0.2));
+  }
+
+  .ai-cricket-ball-seam {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  .ai-cricket-ball-seam-shadow {
+    fill: none;
+    stroke: rgba(61, 0, 8, 0.72);
+    stroke-linecap: round;
+    stroke-width: 4;
+  }
+
+  .ai-cricket-ball-seam-highlight {
+    fill: none;
+    stroke: rgba(255, 194, 174, 0.68);
+    stroke-linecap: round;
+    stroke-width: 1.25;
+  }
+
+  .ai-cricket-ball-stitches {
+    fill: none;
+    stroke: #fff0e7;
+    stroke-dasharray: 2 2.6;
+    stroke-linecap: round;
+    stroke-width: 1.55;
+  }
+
+  .ai-match-orb-dragging,
+  .ai-match-orb-dragging:hover {
+    cursor: grabbing;
+    transform: none;
+  }
+
+  .ai-match-panel {
+    --kb-card: #1a1525;
+    --kb-surface: #211a30;
+    --kb-primary: #c4a5ff;
+    --kb-primary-fg: #17101f;
+    --kb-secondary: #30223a;
+    --kb-accent: #f28ca5;
+    --kb-accent-fg: #1c1019;
+    --kb-text: #f6f0ff;
+    --kb-muted: #c2b8d5;
+    --kb-border: #403250;
+    --kb-danger: #ff8790;
+    visibility: hidden;
+    max-height: calc(100dvh - 11rem);
+    overflow: hidden;
+    transform: translateY(12px) scale(0.98);
+    border: 1px solid rgba(183, 143, 255, 0.32);
+    border-radius: 1.1rem;
+    background: #14101f;
+    color: var(--kb-text);
+    opacity: 0;
+    box-shadow: 0 20px 60px rgba(5, 2, 12, 0.72), 0 0 24px rgba(109, 59, 172, 0.16);
+    pointer-events: none;
+    transition:
+      opacity 180ms ease,
+      transform 220ms ease,
+      visibility 220ms;
+  }
+
+  .ai-match-panel-open {
+    visibility: visible;
+    transform: translateY(0) scale(1);
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .ai-match-panel-content {
+    max-height: min(var(--ai-match-panel-content-height, calc(100dvh - 15rem)), calc(100dvh - 15rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .ai-match-wordmark {
+    background: linear-gradient(95deg, #c4b5fd 5%, #e9b6e8 60%, #fda4af 100%);
+    background-clip: text;
+    color: transparent;
+    -webkit-background-clip: text;
+  }
+}
+
+@keyframes ai-purple-fog-drift {
+  from {
+    transform: translate(-7%, 5%) rotate(-10deg) scale(0.95);
+    opacity: 0.64;
+  }
+  to {
+    transform: translate(8%, -6%) rotate(16deg) scale(1.1);
+    opacity: 0.94;
+  }
+}
+
+@keyframes ai-purple-fog-swirl {
+  from {
+    transform: translate(6%, -5%) rotate(9deg) scale(1.08);
+    opacity: 0.55;
+  }
+  to {
+    transform: translate(-7%, 7%) rotate(-17deg) scale(0.94);
+    opacity: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-match-orb::before,
+  .ai-match-orb::after {
+    animation: none;
+  }
+
+  .ai-match-orb,
+  .ai-match-panel {
+    transition-duration: 1ms;
+  }
 }

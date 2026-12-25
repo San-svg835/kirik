@@ -67,13 +67,35 @@ export function buildMatchPreview(match) {
 export function buildMatchReview(match) {
   const inn1 = (match.scores || []).find((s) => s.innings === 1);
   const inn2 = (match.scores || []).find((s) => s.innings === 2);
-  const parts = [];
-  if (inn1) parts.push(`${inn1.battingTeam} ${inn1.runs}/${inn1.wickets} (${inn1.overs} ov)`);
-  if (inn2) parts.push(`${inn2.battingTeam} ${inn2.runs}/${inn2.wickets} (${inn2.overs} ov)`);
+  const scores = [inn1, inn2]
+    .filter(Boolean)
+    .map((score) => `${score.battingTeam} ${score.runs}/${score.wickets} (${score.overs} ov)`);
+  let summary = 'No scorecard data has been recorded for this match yet.';
+
+  if (match.phase === 'completed' || match.status === 'completed') {
+    const result = match.statusText || 'Match completed.';
+    summary = scores.length
+      ? `${result} Final scores: ${scores.join(' · ')}.`
+      : result;
+  } else if (match.innings === 2 && inn2 && match.target) {
+    const ballsRemaining = Math.max(
+      0,
+      (match.oversLimit || 20) * 6 - Number(inn2.legalBalls || 0)
+    );
+    const runsNeeded = Math.max(0, match.target - Number(inn2.runs || 0));
+    summary = `${inn2.battingTeam} are ${inn2.runs}/${inn2.wickets} after ${inn2.overs} overs; ${runsNeeded} needed from ${ballsRemaining} balls to reach ${match.target}.`;
+  } else if (inn1) {
+    summary =
+      match.innings === 2
+        ? `${inn1.battingTeam} posted ${inn1.runs}/${inn1.wickets} in ${inn1.overs} overs (run rate ${inn1.runRate}).`
+        : `${inn1.battingTeam} are ${inn1.runs}/${inn1.wickets} after ${inn1.overs} overs, scoring at ${inn1.runRate} runs per over.`;
+  } else if (match.statusText) {
+    summary = match.statusText;
+  }
 
   return {
     title: `${match.teamA?.name || 'Team A'} vs ${match.teamB?.name || 'Team B'} — Review`,
-    summary: parts.length ? `${parts.join(' · ')}. ${match.statusText || ''}`.trim() : 'Insufficient data for match review.',
+    summary,
     isEstimate: false,
   };
 }
