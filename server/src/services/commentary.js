@@ -182,7 +182,8 @@ export async function generateBallCommentary(ballInput, options = {}) {
           source: 'ai',
         };
       }
-    } catch {
+    } catch (err) {
+      options.onAiError?.(err);
       // Fall back cleanly to template if AI fails, times out, or is rate limited
     }
   }

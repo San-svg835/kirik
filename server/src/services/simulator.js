@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { performance } from 'node:perf_hooks';
 import { Match } from '../models/Match.js';
 import { Ball } from '../models/Ball.js';
 import {
@@ -17,11 +18,30 @@ import { formatBallEvent } from './ballEvent.js';
 
 const DEFAULT_INTERVAL_MS = 2500;
 const LEASE_RENEW_INTERVAL_MS = 10000;
+const BACKGROUND_TASK_CONCURRENCY = 4;
+const MAX_BACKGROUND_QUEUE_SIZE = 32;
+const COMMENTARY_BACKGROUND_TIMEOUT_MS = 10000;
+const POST_PROCESSING_BACKGROUND_TIMEOUT_MS = 30000;
+const TIMING_LOG_INTERVAL_MS = 60000;
+const FAILURE_LOG_INTERVAL_MS = 30000;
+const systemScheduler = {
+  now: () => performance.now(),
+  setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
+  clearTimeout: (timer) => clearTimeout(timer),
+  setInterval: (callback, delayMs) => setInterval(callback, delayMs),
+  clearInterval: (timer) => clearInterval(timer),
+};
 const timers = new Map();
 const listeners = new Set();
 const haltedMatches = new Set();
-const commentaryInFlight = new Set();
-const postProcessingInFlight = new Set();
+const activeTickMatches = new Set();
+const activeCommentaryMatches = new Set();
+const activePostProcessingMatches = new Set();
+const backgroundQueue = [];
+const backgroundTaskKeys = new Set();
+const lastCommentaryScheduledSeq = new Map();
+const pendingBallBroadcasts = new Map();
+let activeBackgroundTasks = 0;
 let simulatorLeaseProvider = null;
 
 export function isSimulatorRunning(matchId = 'demo') {
@@ -44,6 +64,210 @@ function emitEvent(event) {
     } catch (err) {
       console.error('[simulator listener error]', err.message);
     }
+  }
+}
+
+function retainPendingBallBroadcast(ball) {
+  let pending = pendingBallBroadcasts.get(ball.matchId);
+  if (!pending) {
+    pending = new Map();
+    pendingBallBroadcasts.set(ball.matchId, pending);
+  }
+  pending.set(ball.seq, ball);
+}
+
+function emitPersistedBall(ball) {
+  emitEvent(formatBallEvent(ball));
+  const pending = pendingBallBroadcasts.get(ball.matchId);
+  pending?.delete(ball.seq);
+  if (pending?.size === 0) pendingBallBroadcasts.delete(ball.matchId);
+}
+
+function emitPendingBallBroadcasts(match) {
+  const pending = pendingBallBroadcasts.get(match.matchId);
+  if (!pending) return;
+  const confirmedSeq = Number(match.currentSeq || 0);
+  for (const [seq, ball] of [...pending.entries()].sort((a, b) => a[0] - b[0])) {
+    if (seq <= confirmedSeq) emitPersistedBall(ball);
+  }
+}
+
+function resolveScheduler(scheduler) {
+  return scheduler && typeof scheduler.now === 'function'
+    ? {
+        now: scheduler.now.bind(scheduler),
+        setTimeout: scheduler.setTimeout?.bind(scheduler) || systemScheduler.setTimeout,
+        clearTimeout: scheduler.clearTimeout?.bind(scheduler) || systemScheduler.clearTimeout,
+        setInterval: scheduler.setInterval?.bind(scheduler) || systemScheduler.setInterval,
+        clearInterval: scheduler.clearInterval?.bind(scheduler) || systemScheduler.clearInterval,
+      }
+    : systemScheduler;
+}
+
+function reportBackgroundTask(task, state, error) {
+  const record = {
+    event: 'simulator_background_task',
+    state,
+    kind: task.kind,
+    matchId: task.matchId,
+    ...(task.seq !== undefined ? { seq: task.seq } : {}),
+    active: activeBackgroundTasks,
+    queued: backgroundQueue.length,
+    ...(error ? { error: error.message || String(error) } : {}),
+  };
+
+  try {
+    task.onMetrics?.(record);
+  } catch (callbackError) {
+    console.error(JSON.stringify({
+      event: 'simulator_background_metrics_callback_failure',
+      matchId: task.matchId,
+      error: callbackError.message,
+    }));
+  }
+
+  if (
+    state === 'failed' ||
+    state === 'timed_out' ||
+    state === 'queue_full' ||
+    state === 'provider_fallback'
+  ) {
+    console.error(JSON.stringify(record));
+  }
+}
+
+function taskCanStart(task) {
+  return task.kind === 'commentary'
+    ? !activeCommentaryMatches.has(task.matchId)
+    : !activePostProcessingMatches.has(task.matchId);
+}
+
+function pumpBackgroundQueue() {
+  while (activeBackgroundTasks < BACKGROUND_TASK_CONCURRENCY) {
+    const index = backgroundQueue.findIndex(taskCanStart);
+    if (index < 0) return;
+    const [task] = backgroundQueue.splice(index, 1);
+    activeBackgroundTasks += 1;
+    if (task.kind === 'commentary') activeCommentaryMatches.add(task.matchId);
+    else activePostProcessingMatches.add(task.matchId);
+    reportBackgroundTask(task, 'started');
+
+    let timedOut = false;
+    const timeout = task.scheduler.setTimeout(() => {
+      timedOut = true;
+      reportBackgroundTask(task, 'timed_out', new Error(`Exceeded ${task.timeoutMs}ms`));
+    }, task.timeoutMs);
+
+    Promise.resolve()
+      .then(task.run)
+      .then(() => reportBackgroundTask(task, timedOut ? 'finished_after_timeout' : 'completed'))
+      .catch((err) => reportBackgroundTask(task, 'failed', err))
+      .finally(() => {
+        task.scheduler.clearTimeout(timeout);
+        backgroundTaskKeys.delete(task.key);
+        if (task.kind === 'commentary') activeCommentaryMatches.delete(task.matchId);
+        else activePostProcessingMatches.delete(task.matchId);
+        activeBackgroundTasks -= 1;
+        pumpBackgroundQueue();
+      });
+  }
+}
+
+function enqueueBackgroundTask(task) {
+  if (backgroundTaskKeys.has(task.key)) return false;
+  if (backgroundQueue.length >= MAX_BACKGROUND_QUEUE_SIZE) {
+    reportBackgroundTask(task, 'queue_full', new Error('Background queue is full'));
+    return false;
+  }
+  backgroundTaskKeys.add(task.key);
+  backgroundQueue.push(task);
+  reportBackgroundTask(task, 'queued');
+  pumpBackgroundQueue();
+  return true;
+}
+
+function cancelQueuedBackgroundTasks(matchId) {
+  for (let index = backgroundQueue.length - 1; index >= 0; index -= 1) {
+    const task = backgroundQueue[index];
+    if (task.matchId !== matchId) continue;
+    backgroundQueue.splice(index, 1);
+    backgroundTaskKeys.delete(task.key);
+    reportBackgroundTask(task, 'cancelled');
+  }
+}
+
+function roundMetric(value) {
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+}
+
+function recordTickMetrics(state, timing, outcome, error) {
+  const now = state.scheduler.now();
+  const metrics = state.metrics;
+  metrics.skippedTicks += timing.missedDeadlines || 0;
+  if (outcome === 'skipped') metrics.skippedTicks += 1;
+  if (outcome === 'failed') metrics.failedTicks += 1;
+  if (outcome === 'completed') metrics.completedTicks += 1;
+
+  if (timing.ballPersistedAtMonotonicMs !== undefined) {
+    metrics.timeBetweenPersistedBallsMs =
+      state.lastPersistedAtMonotonicMs === null
+        ? null
+        : roundMetric(timing.ballPersistedAtMonotonicMs - state.lastPersistedAtMonotonicMs);
+    state.lastPersistedAtMonotonicMs = timing.ballPersistedAtMonotonicMs;
+  }
+
+  metrics.scheduledTickAtMonotonicMs = roundMetric(timing.scheduledAtMonotonicMs);
+  metrics.actualTickStartAtMonotonicMs = roundMetric(timing.actualStartAtMonotonicMs);
+  metrics.startDelayMs = roundMetric(
+    timing.actualStartAtMonotonicMs - timing.scheduledAtMonotonicMs
+  );
+  metrics.ballPersistenceDurationMs = roundMetric(timing.ballPersistenceDurationMs);
+  metrics.matchUpdateDurationMs = roundMetric(timing.matchUpdateDurationMs);
+  metrics.broadcastDurationMs = roundMetric(timing.broadcastDurationMs);
+  if (metrics.timeBetweenPersistedBallsMs !== null) {
+    metrics.lastRecordedInterBallMs = metrics.timeBetweenPersistedBallsMs;
+  }
+
+  const record = {
+    event: 'simulator_timing',
+    matchId: state.matchId,
+    outcome,
+    ...(timing.ballSeq !== undefined ? { ballSeq: timing.ballSeq } : {}),
+    scheduledTickTime: timing.scheduledTickTime,
+    actualTickStartTime: timing.actualTickStartTime,
+    scheduledTickAtMonotonicMs: metrics.scheduledTickAtMonotonicMs,
+    actualTickStartAtMonotonicMs: metrics.actualTickStartAtMonotonicMs,
+    startDelayMs: metrics.startDelayMs,
+    ballPersistenceDurationMs: metrics.ballPersistenceDurationMs,
+    matchUpdateDurationMs: metrics.matchUpdateDurationMs,
+    broadcastDurationMs: metrics.broadcastDurationMs,
+    timeBetweenPersistedBallsMs: metrics.lastRecordedInterBallMs ?? null,
+    skippedTicks: metrics.skippedTicks,
+    failedTicks: metrics.failedTicks,
+    completedTicks: metrics.completedTicks,
+    ...(error ? { error: error.message || String(error) } : {}),
+  };
+
+  try {
+    state.options.onTiming?.(record);
+  } catch (callbackError) {
+    console.error(JSON.stringify({
+      event: 'simulator_timing_callback_failure',
+      matchId: state.matchId,
+      error: callbackError.message,
+    }));
+  }
+
+  if (
+    outcome === 'failed' &&
+    (state.lastFailureLogAt === null || now - state.lastFailureLogAt >= FAILURE_LOG_INTERVAL_MS)
+  ) {
+    state.lastFailureLogAt = now;
+    console.error(JSON.stringify(record));
+  }
+  if (now - state.lastMetricsLogAt >= TIMING_LOG_INTERVAL_MS) {
+    state.lastMetricsLogAt = now;
+    console.info(JSON.stringify(record));
   }
 }
 
@@ -95,7 +319,7 @@ async function reconcileMatchState(match) {
     .sort({ seq: -1 })
     .lean();
 
-  if (!latestBall || latestBall.seq <= Number(match.currentSeq || 0)) return false;
+  if (!latestBall || latestBall.seq <= Number(match.currentSeq || 0)) return null;
 
   const state = latestBall.matchStateAfter;
   if (!state || Number(state.currentSeq) !== Number(latestBall.seq)) {
@@ -136,7 +360,7 @@ async function reconcileMatchState(match) {
   match.markModified('scores');
   await match.save();
   console.warn(`[simulator ${match.matchId}] recovered persisted ball seq=${latestBall.seq}`);
-  return true;
+  return latestBall;
 }
 
 async function persistCommentary(ball, commentaryResult) {
@@ -176,24 +400,32 @@ function emitCommentary(ball, commentaryResult) {
 }
 
 function scheduleCommentary(ball, payload, options) {
-  if (commentaryInFlight.has(ball.matchId)) return;
-  commentaryInFlight.add(ball.matchId);
-  Promise.resolve()
-    .then(() =>
-      generateBallCommentary(payload, {
+  const previousSeq = lastCommentaryScheduledSeq.get(ball.matchId) || 0;
+  if (!Number.isSafeInteger(ball.seq) || ball.seq <= previousSeq) return;
+
+  const task = {
+    key: `commentary:${ball.matchId}:${ball.seq}`,
+    kind: 'commentary',
+    matchId: ball.matchId,
+    seq: ball.seq,
+    timeoutMs: Number(options.commentaryTaskTimeoutMs) || COMMENTARY_BACKGROUND_TIMEOUT_MS,
+    scheduler: resolveScheduler(options.scheduler),
+    onMetrics: options.onBackgroundMetrics,
+    run: async () => {
+      const result = await generateBallCommentary(payload, {
         aiFn: options.commentaryAiFn,
         timeoutMs: options.commentaryTimeoutMs,
-      })
-    )
-    .then(async (result) => {
+        onAiError: (err) => reportBackgroundTask(task, 'provider_fallback', err),
+      });
       if (result.source !== 'ai') return;
       await persistCommentary(ball, result);
       emitCommentary(ball, result);
-    })
-    .catch((err) => {
-      console.error(`[commentary ${ball.matchId}:${ball.seq}] background update failed:`, err.message);
-    })
-    .finally(() => commentaryInFlight.delete(ball.matchId));
+    },
+  };
+
+  if (enqueueBackgroundTask(task)) {
+    lastCommentaryScheduledSeq.set(ball.matchId, ball.seq);
+  }
 }
 
 async function runPostProcessing(ball, match, options = {}) {
@@ -256,12 +488,15 @@ async function runPostProcessing(ball, match, options = {}) {
   }
 }
 
-function schedulePostProcessing(matchId, shouldRun) {
-  if (postProcessingInFlight.has(matchId)) return;
-  postProcessingInFlight.add(matchId);
-
-  Promise.resolve()
-    .then(async () => {
+function schedulePostProcessing(matchId, shouldRun, options = {}) {
+  const task = {
+    key: `post-processing:${matchId}`,
+    kind: 'post_processing',
+    matchId,
+    timeoutMs: Number(options.postProcessingTaskTimeoutMs) || POST_PROCESSING_BACKGROUND_TIMEOUT_MS,
+    scheduler: resolveScheduler(options.scheduler),
+    onMetrics: options.onBackgroundMetrics,
+    run: async () => {
       while (true) {
         if (shouldRun && !(await shouldRun())) return;
         const pending = await Ball.findOne({
@@ -274,18 +509,20 @@ function schedulePostProcessing(matchId, shouldRun) {
 
         const match = await Match.findOne({ matchId });
         if (!match) throw new Error(`Match '${matchId}' not found during post-processing`);
-        await runPostProcessing(pending, match, { shouldRun });
+        await runPostProcessing(pending, match, { ...options, shouldRun });
         if (shouldRun && !(await shouldRun())) return;
-        await Ball.updateOne(
+        const updated = await Ball.updateOne(
           { matchId, seq: pending.seq },
           { $set: { postProcessingPending: false } }
         );
+        const matchedCount = updated?.matchedCount ?? updated?.n;
+        if (matchedCount === 0) {
+          throw new Error(`Pending ball ${matchId}:${pending.seq} disappeared during post-processing`);
+        }
       }
-    })
-    .catch((err) => {
-      console.error(`[simulator ${matchId}] deferred post-processing failed:`, err.message);
-    })
-    .finally(() => postProcessingInFlight.delete(matchId));
+    },
+  };
+  enqueueBackgroundTask(task);
 }
 
 const MATCH_PRESETS = {
@@ -438,6 +675,8 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
 
 async function advanceMatchOnceWithLease(matchId, options = {}) {
   const randomFn = options.randomFn || Math.random;
+  const scheduler = resolveScheduler(options.scheduler);
+  const timing = options.timing || {};
   const normalizedId = String(matchId).toLowerCase();
   const match = await Match.findOne({ matchId: normalizedId });
   if (!match) {
@@ -449,7 +688,9 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
   if (options.shouldRun && !(await options.shouldRun())) {
     return { aborted: true, match: match.toPublicJSON() };
   }
-  await reconcileMatchState(match);
+  const recoveredBall = await reconcileMatchState(match);
+  if (recoveredBall) emitPersistedBall(recoveredBall);
+  emitPendingBallBroadcasts(match);
   if (options.isTick && match.simulatorEnabled === false) {
     await options.onDisabled?.();
     return { aborted: true, match: match.toPublicJSON() };
@@ -591,7 +832,6 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
   } else {
     match.scores.push(updatedScore);
   }
-  match.currentSeq = nextSeq;
   match.lastBallAt = new Date();
 
   const endCheck = shouldEndInnings(
@@ -673,20 +913,53 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
   if (options.shouldRun && !(await options.shouldRun())) {
     return { aborted: true, match: match.toPublicJSON() };
   }
-  const ball = await Ball.create(ballData);
+  const ballPersistenceStartedAt = scheduler.now();
+  let ball;
+  try {
+    ball = await Ball.create(ballData);
+  } finally {
+    timing.ballPersistenceDurationMs = scheduler.now() - ballPersistenceStartedAt;
+  }
+  timing.ballPersistedAtMonotonicMs = scheduler.now();
+  timing.ballSeq = ball.seq;
   if (options.shouldRun && !(await options.shouldRun())) {
     throw new Error(`Simulator ownership lost after persisting ${match.matchId}:${nextSeq}`);
   }
 
+  const matchUpdateStartedAt = scheduler.now();
+  match.currentSeq = nextSeq;
   match.markModified('scores');
-  await match.save();
+  try {
+    await match.save();
+  } catch (saveError) {
+    retainPendingBallBroadcast(ball);
+    let persistedMatch;
+    try {
+      persistedMatch = await Match.findOne({ matchId: match.matchId });
+    } catch (verificationError) {
+      console.error(JSON.stringify({
+        event: 'simulator_match_write_verification_failure',
+        matchId: match.matchId,
+        seq: nextSeq,
+        error: verificationError.message,
+      }));
+      throw saveError;
+    }
+    if (Number(persistedMatch?.currentSeq) !== nextSeq) throw saveError;
+    console.warn(JSON.stringify({
+      event: 'simulator_match_write_confirmed_after_error',
+      matchId: match.matchId,
+      seq: nextSeq,
+      error: saveError.message,
+    }));
+  } finally {
+    timing.matchUpdateDurationMs = scheduler.now() - matchUpdateStartedAt;
+  }
 
   const payload = formatBallEvent(ball);
-
-  if (options.isTick && haltedMatches.has(match.matchId)) {
-    return { aborted: true, match: match.toPublicJSON() };
-  }
-  emitEvent(payload);
+  const broadcastStartedAt = scheduler.now();
+  emitPersistedBall(ball);
+  timing.broadcastDurationMs = scheduler.now() - broadcastStartedAt;
 
   let inningsSummary = null;
   let commentaryText = ball.commentary || '';
@@ -694,7 +967,7 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
 
   if (options.deferEnrichment) {
     scheduleCommentary(ball, payload, options);
-    schedulePostProcessing(match.matchId, options.shouldRun);
+    schedulePostProcessing(match.matchId, options.shouldRun, options);
   } else {
     try {
       const result = await generateBallCommentary(payload, {
@@ -712,10 +985,14 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
     if (ball.postProcessingPending) {
       try {
         inningsSummary = await runPostProcessing(ball, match, options);
-        await Ball.updateOne(
+        const updated = await Ball.updateOne(
           { matchId: ball.matchId, seq: ball.seq },
           { $set: { postProcessingPending: false } }
         );
+        const matchedCount = updated?.matchedCount ?? updated?.n;
+        if (matchedCount === 0) {
+          throw new Error(`Pending ball ${ball.matchId}:${ball.seq} disappeared during post-processing`);
+        }
       } catch (err) {
         console.error(`[simulator ${match.matchId}:${ball.seq}] post-processing failed:`, err.message);
       }
@@ -735,75 +1012,176 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
 
 export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS, options = {}) {
   const normalizedId = String(matchId).toLowerCase();
+  const normalizedIntervalMs = Math.max(500, Number(intervalMs) || DEFAULT_INTERVAL_MS);
   haltedMatches.delete(normalizedId);
   const previous = timers.get(normalizedId);
   if (previous) {
-    clearInterval(previous.timer);
-    if (previous.leaseTimer) clearInterval(previous.leaseTimer);
-    previous.lease?.release().catch((err) => {
-      console.error(`[simulator ${normalizedId}] lease release failed:`, err.message);
-    });
+    previous.intervalMs = normalizedIntervalMs;
+    previous.options = options;
+    if (previous.timer !== null) previous.scheduler.clearTimeout(previous.timer);
+    previous.nextScheduledAtMonotonicMs = previous.scheduler.now() + normalizedIntervalMs;
+    previous.scheduleNextTick();
+    return;
   }
 
+  const scheduler = resolveScheduler(options.scheduler);
+  const now = scheduler.now();
   const state = {
+    matchId: normalizedId,
     timer: null,
     leaseTimer: null,
     lease: null,
     runningTick: false,
+    stopped: false,
+    scheduler,
+    options,
+    intervalMs: normalizedIntervalMs,
+    nextScheduledAtMonotonicMs: now + normalizedIntervalMs,
+    lastPersistedAtMonotonicMs: null,
+    lastMetricsLogAt: now,
+    lastFailureLogAt: null,
+    lastLeaseWarningAt: null,
+    metrics: {
+      skippedTicks: 0,
+      failedTicks: 0,
+      completedTicks: 0,
+      timeBetweenPersistedBallsMs: null,
+      lastRecordedInterBallMs: null,
+    },
   };
-  const leaseProvider = options.leaseProvider || simulatorLeaseProvider;
+  timers.set(normalizedId, state);
+  const leaseProvider = () => state.options.leaseProvider || simulatorLeaseProvider;
 
   async function ensureLease() {
-    if (!leaseProvider) return true;
+    const provider = leaseProvider();
+    if (!provider) {
+      schedulePostProcessing(normalizedId, state.options.shouldRun, state.options);
+      return true;
+    }
     if (state.lease && (await state.lease.renew())) return true;
-    state.lease = await leaseProvider(normalizedId);
+    state.lease = await provider(normalizedId);
     if (!state.lease) {
-      console.warn(`[simulator ${normalizedId}] waiting for distributed ownership lease`);
+      const warningAt = scheduler.now();
+      if (
+        state.lastLeaseWarningAt === null ||
+        warningAt - state.lastLeaseWarningAt >= FAILURE_LOG_INTERVAL_MS
+      ) {
+        state.lastLeaseWarningAt = warningAt;
+        console.warn(JSON.stringify({
+          event: 'simulator_lease_unavailable',
+          matchId: normalizedId,
+          skippedTicks: state.metrics.skippedTicks,
+        }));
+      }
       return false;
     }
     const acquiredLease = state.lease;
     schedulePostProcessing(
       normalizedId,
-      async () => state.lease === acquiredLease && (await acquiredLease.renew())
+      async () => state.lease === acquiredLease && (await acquiredLease.renew()),
+      state.options
     );
     if (!state.leaseTimer) {
-      state.leaseTimer = setInterval(async () => {
+      state.leaseTimer = scheduler.setInterval(async () => {
         try {
           if (!state.lease || !(await state.lease.renew())) {
             state.lease = null;
           }
         } catch (err) {
           state.lease = null;
-          console.error(`[simulator ${normalizedId}] lease renewal failed:`, err.message);
+          console.error(JSON.stringify({
+            event: 'simulator_lease_renewal_failure',
+            matchId: normalizedId,
+            error: err.message,
+          }));
         }
       }, LEASE_RENEW_INTERVAL_MS);
     }
     return true;
   }
 
-  state.timer = setInterval(async () => {
-    if (state.runningTick || haltedMatches.has(normalizedId)) return;
+  async function runTick(timing) {
     state.runningTick = true;
+    activeTickMatches.add(normalizedId);
+    let outcome = 'completed';
+    let error = null;
     try {
-      if (!(await ensureLease())) return;
+      if (!(await ensureLease())) {
+        outcome = 'skipped';
+        return;
+      }
       const tickLease = state.lease;
-      await advanceMatchOnce(normalizedId, {
-        ...options,
+      const shouldRun = async () => {
+        if (state.stopped || haltedMatches.has(normalizedId)) return false;
+        if (tickLease) return state.lease === tickLease && (await tickLease.renew());
+        return state.options.shouldRun ? state.options.shouldRun() : true;
+      };
+      const result = await advanceMatchOnce(normalizedId, {
+        ...state.options,
         isTick: true,
         deferEnrichment: true,
-        onDisabled: options.onDisabled || (() => stopSimulatorLoop(normalizedId)),
-        shouldRun: tickLease
-          ? async () => state.lease === tickLease && (await tickLease.renew())
-          : options.shouldRun,
+        scheduler,
+        timing,
+        onDisabled: state.options.onDisabled || (() => stopSimulatorLoop(normalizedId)),
+        shouldRun,
       });
+      if (result.aborted) outcome = 'skipped';
     } catch (err) {
-      console.error(`[simulator ${normalizedId}] tick failed:`, err.message);
+      outcome = 'failed';
+      error = err;
     } finally {
       state.runningTick = false;
+      activeTickMatches.delete(normalizedId);
+      recordTickMetrics(state, timing, outcome, error);
     }
-  }, Math.max(500, Number(intervalMs) || DEFAULT_INTERVAL_MS));
+  }
 
-  timers.set(normalizedId, state);
+  function scheduleNextTick() {
+    if (state.stopped || timers.get(normalizedId) !== state) return;
+    const delayMs = Math.max(
+      0,
+      state.nextScheduledAtMonotonicMs - scheduler.now()
+    );
+    state.timer = scheduler.setTimeout(onScheduledTick, delayMs);
+  }
+
+  function onScheduledTick() {
+    state.timer = null;
+    if (state.stopped || timers.get(normalizedId) !== state) return;
+
+    const scheduledAtMonotonicMs = state.nextScheduledAtMonotonicMs;
+    const actualStartAtMonotonicMs = scheduler.now();
+    let nextScheduledAtMonotonicMs = scheduledAtMonotonicMs + state.intervalMs;
+    let missedDeadlines = 0;
+    if (nextScheduledAtMonotonicMs <= actualStartAtMonotonicMs) {
+      missedDeadlines =
+        Math.floor(
+          (actualStartAtMonotonicMs - nextScheduledAtMonotonicMs) / state.intervalMs
+        ) + 1;
+      nextScheduledAtMonotonicMs += missedDeadlines * state.intervalMs;
+    }
+    state.nextScheduledAtMonotonicMs = nextScheduledAtMonotonicMs;
+    scheduleNextTick();
+
+    const timing = {
+      scheduledAtMonotonicMs,
+      actualStartAtMonotonicMs,
+      scheduledTickTime: new Date(
+        Date.now() + scheduledAtMonotonicMs - actualStartAtMonotonicMs
+      ).toISOString(),
+      actualTickStartTime: new Date().toISOString(),
+      missedDeadlines,
+    };
+    if (haltedMatches.has(normalizedId)) return;
+    if (activeTickMatches.has(normalizedId)) {
+      recordTickMetrics(state, timing, 'skipped');
+      return;
+    }
+    void runTick(timing);
+  }
+
+  state.scheduleNextTick = scheduleNextTick;
+  scheduleNextTick();
 }
 
 export function stopSimulatorLoop(matchId = 'demo') {
@@ -811,12 +1189,22 @@ export function stopSimulatorLoop(matchId = 'demo') {
   haltedMatches.add(normalizedId);
   const state = timers.get(normalizedId);
   if (state) {
-    clearInterval(state.timer);
-    if (state.leaseTimer) clearInterval(state.leaseTimer);
+    state.stopped = true;
+    if (state.timer !== null) state.scheduler.clearTimeout(state.timer);
+    if (state.leaseTimer) state.scheduler.clearInterval(state.leaseTimer);
     timers.delete(normalizedId);
-    return state.lease?.release().catch((err) => {
-      console.error(`[simulator ${normalizedId}] lease release failed:`, err.message);
-    });
+    cancelQueuedBackgroundTasks(normalizedId);
+    lastCommentaryScheduledSeq.delete(normalizedId);
+    state.leaseTimer = null;
+    const lease = state.lease;
+    state.lease = null;
+    return lease?.release().catch((err) => {
+      console.error(JSON.stringify({
+        event: 'simulator_lease_release_failure',
+        matchId: normalizedId,
+        error: err.message,
+      }));
+    }) || Promise.resolve();
   }
   return Promise.resolve();
 }
