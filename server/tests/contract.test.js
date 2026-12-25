@@ -134,10 +134,19 @@ before(async () => {
     });
     const obj = {
       lean: async () => found || null,
-      sort() {
+      sort(sortBy = {}) {
         return {
-          lean: async () =>
-            [...balls].filter((b) => b.matchId === q.matchId).sort((a, b) => b.seq - a.seq)[0] || null,
+          lean: async () => {
+            const direction = sortBy.seq === -1 ? -1 : 1;
+            return balls
+              .filter((b) => {
+                if (q.matchId && b.matchId !== q.matchId) return false;
+                if (q.seq?.$gt !== undefined && b.seq <= q.seq.$gt) return false;
+                if (q.postProcessingPending === true && b.postProcessingPending !== true) return false;
+                return true;
+              })
+              .sort((a, b) => direction * (a.seq - b.seq))[0] || null;
+          },
         };
       },
     };

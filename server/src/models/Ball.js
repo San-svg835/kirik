@@ -99,6 +99,23 @@ const ballSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    matchStateAfter: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    postProcessingPending: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    overCompleted: {
+      type: Boolean,
+      default: false,
+    },
+    inningsEnded: {
+      type: Boolean,
+      default: false,
+    },
     location: {
       x: { type: Number, default: null },
       y: { type: Number, default: null },

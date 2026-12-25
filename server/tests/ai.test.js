@@ -91,12 +91,17 @@ before(() => {
     };
   };
   Ball.findOne = (q) => ({
-    sort() {
+    sort(sortBy = {}) {
       return {
         lean: async () => {
           const list = memoryBalls
-            .filter((b) => b.matchId === q.matchId)
-            .sort((a, b) => b.seq - a.seq);
+            .filter((b) => {
+              if (b.matchId !== q.matchId) return false;
+              if (q.seq?.$gt !== undefined && b.seq <= q.seq.$gt) return false;
+              if (q.postProcessingPending === true && b.postProcessingPending !== true) return false;
+              return true;
+            })
+            .sort((a, b) => (sortBy.seq === -1 ? -1 : 1) * (a.seq - b.seq));
           return list[0] || null;
         },
       };
@@ -176,11 +181,16 @@ test('generateBallCommentary uses AI one-liner when available and falls back to 
     wicket: null,
   };
 
+  let commentaryTimeout;
   const aiResult = await generateBallCommentary(ball, {
-    aiFn: async () => '0.1 Rohit Sharma crunches Starc through cover for FOUR!\nExtra line ignored',
+    aiFn: async ({ timeoutMs }) => {
+      commentaryTimeout = timeoutMs;
+      return '0.1 Rohit Sharma crunches Starc through cover for FOUR!\nExtra line ignored';
+    },
   });
   assert.equal(aiResult.source, 'ai');
   assert.ok(!aiResult.commentary.includes('\n'));
+  assert.equal(commentaryTimeout, 2000);
 
   const fallback = await generateBallCommentary(ball, {
     aiFn: async () => {
@@ -300,8 +310,7 @@ test('answerMatchQuestion rejects AI output that invents numbers and falls back 
   const guardCheck = verifyNoInventedNumbers(
     'India scored 99 runs in 12 overs.',
     { inn1: { runs: 4, overs: '0.1' } },
-    'India: 4/0 in 0.1 overs.',
-    'What is the score?'
+    'India: 4/0 in 0.1 overs.'
   );
   assert.equal(guardCheck.valid, false);
   assert.equal(guardCheck.inventedToken, '99');
@@ -313,6 +322,14 @@ test('answerMatchQuestion rejects AI output that invents numbers and falls back 
   assert.equal(result.source, 'facts');
   assert.ok(!result.answer.includes('99'));
   assert.ok(result.answer.includes('4/0'));
+
+  const echoedQuestionNumber = await answerMatchQuestion(
+    'demo',
+    'What is the current score, 99?',
+    { aiFn: async () => "India's score is 99 runs." }
+  );
+  assert.equal(echoedQuestionNumber.source, 'facts');
+  assert.ok(!echoedQuestionNumber.answer.includes('99'));
 
   // When AI faithfully uses ONLY verified facts, source is 'ai'
   const faithful = await answerMatchQuestion('demo', 'What is the current score?', {

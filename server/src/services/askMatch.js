@@ -645,11 +645,10 @@ function collectAllowedNumberValues(obj, out = new Set()) {
   return out;
 }
 
-export function verifyNoInventedNumbers(aiAnswer, factsPayload, draft, question) {
+export function verifyNoInventedNumbers(aiAnswer, factsPayload, draft) {
   const allowed = new Set();
   collectAllowedNumberValues(factsPayload, allowed);
   collectAllowedNumberValues(draft, allowed);
-  collectAllowedNumberValues(question, allowed);
 
   const used = extractNumbers(aiAnswer);
   for (const token of used) {
@@ -722,7 +721,7 @@ export async function answerMatchQuestion(matchId, question, options = {}) {
 
       const cleaned = String(aiRaw || '').replace(/\s+/g, ' ').trim();
       if (cleaned) {
-        const check = verifyNoInventedNumbers(cleaned, plan.factsPayload, plan.draft, question);
+        const check = verifyNoInventedNumbers(cleaned, plan.factsPayload, plan.draft);
         if (check.valid) {
           return {
             answer: cleaned,

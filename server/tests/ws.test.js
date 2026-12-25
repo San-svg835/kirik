@@ -87,10 +87,49 @@ test('WS buffers live balls during async replay, sends in strict seq order with 
     const seqs = received.map((r) => r.msg.seq);
     assert.deepEqual(seqs, [2, 3, 4, 5]);
     assert.ok(received.every((r) => r.msg.type === 'ball'));
+    assert.equal(received[0].msg.ball, received[0].msg.ballInOver);
+    assert.equal(received[0].msg.totalRuns, received[0].msg.runs);
+    assert.equal(received[0].msg.totalWickets, received[0].msg.scoreboard.wickets);
+    assert.deepEqual(
+      Object.keys(received[0].msg).sort(),
+      Object.keys(received[2].msg).sort(),
+      'replayed and live balls expose the same public field contract'
+    );
     ws.close();
   } finally {
     await hub.close();
     await new Promise((r) => server.close(r));
+  }
+});
+
+test('WS removes a client that disconnects while its replay query is pending', async () => {
+  const server = http.createServer();
+  let releaseReplay;
+  const replayGate = new Promise((resolve) => {
+    releaseReplay = resolve;
+  });
+  const hub = createWsHub(server, {
+    path: '/ws',
+    fetchBallsAfter: async () => {
+      await replayGate;
+      return [makeBall(1)];
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=0`);
+    await waitForOpen(ws);
+    ws.close();
+    releaseReplay();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(hub.getOnlineCount('demo'), 0);
+  } finally {
+    releaseReplay();
+    await hub.close();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 

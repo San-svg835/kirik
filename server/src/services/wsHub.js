@@ -1,35 +1,28 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import { Ball } from '../models/Ball.js';
+import { formatBallEvent } from './ballEvent.js';
 
-function formatBallMessage(b) {
-  return {
-    type: 'ball',
-    matchId: b.matchId,
-    cycleId: b.cycleId,
-    seq: b.seq,
-    innings: b.innings,
-    over: b.over,
-    ballInOver: b.ballInOver,
-    isLegal: b.isLegal,
-    batter: b.batter,
-    bowler: b.bowler,
-    runs: b.runs,
-    runsOffBat: b.runsOffBat,
-    extras: b.extras,
-    isWicket: b.isWicket,
-    wicket: b.wicket,
-    commentary: b.commentary || '',
-    scoreboard: b.scoreboard,
-    statusText: b.statusText,
-    phase: b.phase,
-    target: b.target,
-    createdAt: b.createdAt,
-  };
-}
+const MAX_REPLAY_BUFFER_EVENTS = 1000;
+const MAX_SOCKET_BUFFERED_BYTES = 1024 * 1024;
 
 function sendJson(ws, payload) {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  if (ws.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
+    ws.close(1013, 'Client is too slow; reconnect to replay events');
+    return false;
+  }
+  try {
+    ws.send(JSON.stringify(payload), (error) => {
+      if (error) {
+        console.error('[websocket send error]', error.message);
+        ws.terminate();
+      }
+    });
+    return true;
+  } catch (error) {
+    console.error('[websocket send error]', error.message);
+    ws.terminate();
+    return false;
   }
 }
 
@@ -79,6 +72,14 @@ export function createWsHub(server, options = {}) {
     if (client.ws.readyState !== WebSocket.OPEN) return;
 
     if (client.replaying) {
+      if (client.buffer.length >= MAX_REPLAY_BUFFER_EVENTS) {
+        sendJson(client.ws, {
+          type: 'error',
+          message: 'Replay is taking too long; reconnect to resume from your last sequence',
+        });
+        client.ws.close(1013, 'Replay buffer exceeded');
+        return;
+      }
       client.buffer.push(event);
       return;
     }
@@ -94,10 +95,12 @@ export function createWsHub(server, options = {}) {
     const normalizedId = String(matchId).toLowerCase();
     const room = rooms.get(normalizedId);
     if (!room || room.size === 0) return 0;
+    const normalizedEvent =
+      event?.type === 'ball' ? formatBallEvent(event) : event;
 
     let count = 0;
     for (const client of room) {
-      deliverLive(client, event);
+      deliverLive(client, normalizedEvent);
       count += 1;
     }
     return count;
@@ -165,7 +168,10 @@ export function createWsHub(server, options = {}) {
       // Send all missed balls strictly in order
       for (const ball of missedBalls) {
         if (ball.seq > client.lastSentSeq) {
-          sendJson(ws, formatBallMessage(ball));
+          if (!sendJson(ws, formatBallEvent(ball))) {
+            removeClient(client);
+            return;
+          }
           client.lastSentSeq = ball.seq;
         }
       }
@@ -185,15 +191,24 @@ export function createWsHub(server, options = {}) {
       for (const event of buffered) {
         if (event.type === 'ball' && typeof event.seq === 'number') {
           if (event.seq <= client.lastSentSeq) continue;
+          if (!sendJson(ws, event)) {
+            removeClient(client);
+            return;
+          }
           client.lastSentSeq = event.seq;
+          continue;
         }
-        sendJson(ws, event);
+        if (!sendJson(ws, event)) {
+          removeClient(client);
+          return;
+        }
       }
 
       client.replaying = false;
-    } catch (err) {
+    } catch {
       client.replaying = false;
       sendJson(ws, { type: 'error', message: 'Failed to replay missed balls' });
+      ws.close(1011, 'Replay failed; reconnect to retry');
     }
   });
 

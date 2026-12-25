@@ -16,6 +16,7 @@ const orig = {};
 let app;
 
 function createInMemoryRedisFactory(broker) {
+  broker.leases ||= new Map();
   return () => {
     const subs = new Map();
     const client = {
@@ -41,6 +42,34 @@ function createInMemoryRedisFactory(broker) {
         if (!set) return 0;
         for (const handler of set) handler(payload);
         return set.size;
+      },
+      async set(key, value, options = {}) {
+        const existing = broker.leases.get(key);
+        if (existing && existing.expiresAt > Date.now()) {
+          if (options.NX) return null;
+        }
+        broker.leases.set(key, {
+          value,
+          expiresAt: Date.now() + Number(options.PX || 30000),
+        });
+        return 'OK';
+      },
+      async eval(script, { keys, arguments: args }) {
+        const [key] = keys;
+        const [token, ttl] = args;
+        const existing = broker.leases.get(key);
+        if (!existing || existing.expiresAt <= Date.now() || existing.value !== token) {
+          return 0;
+        }
+        if (script.includes('pexpire')) {
+          existing.expiresAt = Date.now() + Number(ttl);
+          return 1;
+        }
+        if (script.includes('del')) {
+          broker.leases.delete(key);
+          return 1;
+        }
+        return 0;
       },
       async quit() {},
     };
@@ -135,6 +164,34 @@ test('Redis pub/sub shares events between two instances without echo loops', asy
   assert.equal(receivedB[0].seq, 42);
   assert.equal(receivedA.length, 0);
 
+  await busA.close();
+  await busB.close();
+});
+
+test('Redis simulator leases allow only one instance and transfer ownership on release', async () => {
+  const broker = new Map();
+  const factory = createInMemoryRedisFactory(broker);
+  const busA = createRedisPubSub({
+    redisUrl: 'redis://mock:6379',
+    instanceId: 'instance-A',
+    clientFactory: factory,
+  });
+  const busB = createRedisPubSub({
+    redisUrl: 'redis://mock:6379',
+    instanceId: 'instance-B',
+    clientFactory: factory,
+  });
+  await busA.connect();
+  await busB.connect();
+
+  const leaseA = await busA.acquireLease('match:demo', { leaseMs: 1000 });
+  assert.ok(leaseA);
+  assert.equal(await leaseA.renew(), true);
+  assert.equal(await busB.acquireLease('match:demo', { leaseMs: 1000 }), null);
+
+  await leaseA.release();
+  const leaseB = await busB.acquireLease('match:demo', { leaseMs: 1000 });
+  assert.ok(leaseB);
   await busA.close();
   await busB.close();
 });

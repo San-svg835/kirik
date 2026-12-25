@@ -5,6 +5,7 @@ const REACTION_EMOJIS = ['👏', '🔥', '🏏', '😮', '❤️', '😂'];
 
 export function ChatRoom({
   messages = [],
+  syncError = '',
   user,
   onlineCount = 0,
   onSend,
@@ -65,6 +66,12 @@ export function ChatRoom({
           </span>
         </div>
       </div>
+
+      {syncError && (
+        <p role="alert" className="mb-3 rounded-lg border border-kb-danger/40 bg-kb-danger/10 px-3 py-2 text-xs text-kb-danger">
+          Chat history could not be refreshed: {syncError}
+        </p>
+      )}
 
       {pinnedAnnouncements.length > 0 && (
         <div className="mb-3 space-y-1.5">

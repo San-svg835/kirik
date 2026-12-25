@@ -66,6 +66,9 @@ before(() => {
   orig.userCreate = User.create;
   orig.matchFindOne = Match.findOne;
   orig.matchCreate = Match.create;
+  orig.ballFind = Ball.find;
+  orig.ballFindOne = Ball.findOne;
+  orig.ballUpdateOne = Ball.updateOne;
   orig.ballCreate = Ball.create;
   orig.pollCreate = Poll.create;
 
@@ -96,6 +99,36 @@ before(() => {
     return m;
   };
 
+  Ball.find = (q) => {
+    const filtered = balls.filter((ball) => {
+      if (ball.matchId !== q.matchId) return false;
+      if (q.cycleId !== undefined && ball.cycleId !== q.cycleId) return false;
+      if (q.innings !== undefined && ball.innings !== q.innings) return false;
+      return true;
+    });
+    return {
+      sort() {
+        return { lean: async () => [...filtered].sort((a, b) => a.seq - b.seq) };
+      },
+    };
+  };
+  Ball.findOne = (q) => ({
+    sort(sortBy = {}) {
+      return {
+        lean: async () => {
+          const direction = sortBy.seq === -1 ? -1 : 1;
+          return balls
+            .filter((ball) => {
+              if (ball.matchId !== q.matchId) return false;
+              if (q.seq?.$gt !== undefined && ball.seq <= q.seq.$gt) return false;
+              if (q.postProcessingPending === true && ball.postProcessingPending !== true) return false;
+              return true;
+            })
+            .sort((a, b) => direction * (a.seq - b.seq))[0] || null;
+        },
+      };
+    },
+  });
   Ball.create = async (data) => {
     const b = {
       _id: crypto.randomBytes(12).toString('hex'),
@@ -106,6 +139,11 @@ before(() => {
     };
     balls.push(b);
     return b;
+  };
+  Ball.updateOne = async (filter, update) => {
+    const ball = balls.find((entry) => entry.matchId === filter.matchId && entry.seq === filter.seq);
+    if (ball && update?.$set) Object.assign(ball, update.$set);
+    return { matchedCount: ball ? 1 : 0 };
   };
 
   Poll.create = async (data) => {
@@ -140,6 +178,9 @@ after(() => {
   User.create = orig.userCreate;
   Match.findOne = orig.matchFindOne;
   Match.create = orig.matchCreate;
+  Ball.find = orig.ballFind;
+  Ball.findOne = orig.ballFindOne;
+  Ball.updateOne = orig.ballUpdateOne;
   Ball.create = orig.ballCreate;
   Poll.create = orig.pollCreate;
 });

@@ -36,7 +36,9 @@ import { AdminDashboard } from './components/AdminDashboard.jsx';
 import { TeamFlag } from './components/TeamFlag.jsx';
 import { KrikbuzzLogo } from './components/KrikbuzzLogo.jsx';
 import { api } from './services/api.js';
-import { createMatchSocket } from './services/wsClient.js';
+import { createMatchSocket, readSequenceCursor } from './services/wsClient.js';
+import { mergeChatMessages } from './services/chatMessages.js';
+import { mergeRecentBallHistory } from './services/ballHistory.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home },
@@ -73,7 +75,10 @@ export default function App() {
   const [predictions, setPredictions] = useState([]);
   const [predictionSummary, setPredictionSummary] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
-  const [chatMessages, setChatMessages] = useState([]);
+  const [chatMessagesByMatch, setChatMessagesByMatch] = useState({});
+  const chatMessages =
+    chatMessagesByMatch[String(selectedMatchId || 'demo').toLowerCase()] || [];
+  const [chatSyncError, setChatSyncError] = useState('');
   const [summaries, setSummaries] = useState([]);
   const [polls, setPolls] = useState([]);
   const [scorecard, setScorecard] = useState(null);
@@ -98,6 +103,15 @@ export default function App() {
   const simActiveRef = useRef(true);
   const initialSeqThresholdRef = useRef(0);
   const activeNavRef = useRef(activeNav);
+
+  function updateChatMessagesForMatch(matchId, updater) {
+    const key = String(matchId || 'demo').toLowerCase();
+    setChatMessagesByMatch((previous) => {
+      const current = previous[key] || [];
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return { ...previous, [key]: next };
+    });
+  }
 
   useEffect(() => {
     matchEventAlertsRef.current = matchEventAlerts;
@@ -187,7 +201,24 @@ export default function App() {
       if (!active) return;
       socket = createMatchSocket({
         matchId: targetMatchId,
-        initialSince: Math.max(0, initialSeqThresholdRef.current - 80),
+        initialSince:
+          readSequenceCursor(targetMatchId) ??
+          Math.max(0, initialSeqThresholdRef.current - 80),
+        maxSequence: initialSeqThresholdRef.current,
+        onReconnect: async () => {
+          try {
+            const history = await api.chatHistory(targetMatchId);
+            if (active) {
+              updateChatMessagesForMatch(targetMatchId, (current) =>
+                mergeChatMessages(current, history.messages, targetMatchId)
+              );
+              setChatSyncError('');
+            }
+          } catch (err) {
+            if (active) setChatSyncError(err.message || 'Unable to refresh chat history');
+            throw err;
+          }
+        },
         onStatusChange: (status) => {
           if (active) setWsStatus(status);
         },
@@ -242,7 +273,9 @@ export default function App() {
             return;
           }
           if (msg.type === 'chat_update') {
-            setChatMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+            updateChatMessagesForMatch(targetMatchId, (current) =>
+              current.map((message) => (message.id === msg.id ? msg : message))
+            );
             return;
           }
           if (msg.type === 'innings_summary') {
@@ -258,8 +291,8 @@ export default function App() {
             return;
           }
           if (msg.type === 'chat') {
-            setChatMessages((prev) =>
-              prev.some((m) => m.id === msg.id) ? prev : [...prev, msg].slice(-100)
+            updateChatMessagesForMatch(targetMatchId, (current) =>
+              mergeChatMessages(current, [msg], targetMatchId)
             );
             return;
           }
@@ -283,6 +316,10 @@ export default function App() {
             if (seq > lastProcessedSeq) {
               lastProcessedBallSeqByMatchRef.current.set(targetMatchId, seq);
             }
+            setBalls((prev) =>
+              prev.some((ball) => ball.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
+            );
+            if (seq <= initialSeqThresholdRef.current) return true;
 
             if (isFreshLiveBall) {
               const events = [];
@@ -345,9 +382,6 @@ export default function App() {
                   });
               }, 3000);
             }
-            setBalls((prev) =>
-              prev.some((b) => b.seq === msg.seq) ? prev : [...prev, msg].slice(-80)
-            );
             setDemoMatch((prev) => {
               if (!prev) return prev;
               const nextScores = (prev.scores || []).map((s) =>
@@ -374,8 +408,23 @@ export default function App() {
                 scores: nextScores,
               };
             });
+            return true;
           }
         },
+      });
+      api.matchBalls(
+        targetMatchId,
+        Math.max(0, initialSeqThresholdRef.current - 80)
+      ).then((history) => {
+        if (active) {
+          setBalls((current) =>
+            mergeRecentBallHistory(current, history.balls || [])
+          );
+        }
+      }).catch((err) => {
+        if (active) {
+          setMatchError(err.message || 'Unable to load recent deliveries');
+        }
       });
     }
 
@@ -394,9 +443,18 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const mid = selectedMatchId || 'demo';
+    setChatSyncError('');
     api.leaderboard(mid).then((res) => { if (active) setLeaderboard(res.leaderboard || []); }).catch(() => {});
     api.predictionSummary(mid).then((res) => { if (active) setPredictionSummary(res.summary || null); }).catch(() => {});
-    api.chatHistory(mid).then((res) => { if (active) setChatMessages(res.messages || []); }).catch(() => {});
+    api.chatHistory(mid).then((res) => {
+      if (active) {
+        updateChatMessagesForMatch(mid, (current) =>
+          mergeChatMessages(current, res.messages, mid)
+        );
+      }
+    }).catch((err) => {
+      if (active) setChatSyncError(err.message || 'Unable to load chat history');
+    });
     api.summaries(mid).then((res) => { if (active) setSummaries(res.summaries || []); }).catch(() => {});
     api.polls(mid).then((res) => { if (active) setPolls(res.polls || []); }).catch(() => {});
     api.scorecard(mid).then((res) => { if (active) setScorecard(res.scorecard || null); }).catch(() => {});
@@ -455,8 +513,8 @@ export default function App() {
   async function handleSendChat(text, extras = {}) {
     const res = await api.sendChat(selectedMatchId, text, extras);
     if (res.message) {
-      setChatMessages((prev) =>
-        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message].slice(-100)
+      updateChatMessagesForMatch(selectedMatchId, (current) =>
+        mergeChatMessages(current, [res.message], selectedMatchId)
       );
     }
   }
@@ -464,14 +522,18 @@ export default function App() {
   async function handleReactChat(msgId, emoji) {
     const res = await api.reactChat(selectedMatchId, msgId, emoji);
     if (res.message) {
-      setChatMessages((prev) => prev.map((m) => (m.id === res.message.id ? res.message : m)));
+      updateChatMessagesForMatch(selectedMatchId, (current) =>
+        current.map((message) => (message.id === res.message.id ? res.message : message))
+      );
     }
   }
 
   async function handlePinChat(msgId, isPinned) {
     const res = await api.pinChat(selectedMatchId, msgId, isPinned);
     if (res.message) {
-      setChatMessages((prev) => prev.map((m) => (m.id === res.message.id ? res.message : m)));
+      updateChatMessagesForMatch(selectedMatchId, (current) =>
+        current.map((message) => (message.id === res.message.id ? res.message : message))
+      );
     }
   }
 
@@ -904,8 +966,8 @@ export default function App() {
                   ) : liveMatches.length > 0 ? (
                     <div className="space-y-4">
                       {liveMatches.map((m) => {
-                        const mInn1 = m.innings?.[0];
-                        const mInn2 = m.innings?.[1];
+                        const mInn1 = m.scores?.find((score) => score.innings === 1);
+                        const mInn2 = m.scores?.find((score) => score.innings === 2);
                         return (
                           <div key={m.id} className="kb-card p-5 space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1147,6 +1209,7 @@ export default function App() {
                 <div className="lg:col-span-5">
                   <ChatRoom
                     messages={chatMessages}
+                    syncError={chatSyncError}
                     user={user}
                     onlineCount={onlineCount}
                     onSend={handleSendChat}

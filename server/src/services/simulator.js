@@ -11,16 +11,25 @@ import {
   shouldEndInnings,
 } from './scoring.js';
 import { scoreCompletedOver } from './predictionEngine.js';
-import { generateBallCommentary } from './commentary.js';
+import { buildTemplateCommentary, generateBallCommentary } from './commentary.js';
 import { generateAndSaveInningsSummary } from './inningsSummary.js';
+import { formatBallEvent } from './ballEvent.js';
 
 const DEFAULT_INTERVAL_MS = 2500;
+const LEASE_RENEW_INTERVAL_MS = 10000;
 const timers = new Map();
 const listeners = new Set();
 const haltedMatches = new Set();
+const commentaryInFlight = new Set();
+const postProcessingInFlight = new Set();
+let simulatorLeaseProvider = null;
 
 export function isSimulatorRunning(matchId = 'demo') {
   return timers.has(String(matchId).toLowerCase());
+}
+
+export function setSimulatorLeaseProvider(provider) {
+  simulatorLeaseProvider = typeof provider === 'function' ? provider : null;
 }
 
 export function onBallSimulated(callback) {
@@ -44,6 +53,239 @@ function getCurrentPlayers(match, battingSquad, bowlingSquad) {
     nonStriker: battingSquad.batters[match.nonStrikerIndex % battingSquad.batters.length] || '',
     bowler: bowlingSquad.bowlers[match.bowlerIndex % bowlingSquad.bowlers.length] || '',
   };
+}
+
+function plainScores(scores = []) {
+  return scores.map((score) =>
+    typeof score.toObject === 'function' ? score.toObject() : { ...score }
+  );
+}
+
+function captureMatchState(match, currentSeq, lastBallAt) {
+  return {
+    currentSeq,
+    cycleId: match.cycleId,
+    innings: match.innings,
+    phase: match.phase,
+    target: match.target,
+    status: match.status,
+    statusText: match.statusText,
+    scores: plainScores(match.scores),
+    batterIndex: match.batterIndex,
+    nonStrikerIndex: match.nonStrikerIndex,
+    nextBatterIndex: match.nextBatterIndex,
+    bowlerIndex: match.bowlerIndex,
+    currentPlayers: { ...match.currentPlayers },
+    batterScoreCycleId: match.batterScoreCycleId,
+    batterScoreInnings: match.batterScoreInnings,
+    batterScores: (match.batterScores || []).map((entry) =>
+      typeof entry.toObject === 'function' ? entry.toObject() : { ...entry }
+    ),
+    lastBallAt,
+    oversLimit: match.oversLimit,
+    simulatorEnabled: match.simulatorEnabled,
+  };
+}
+
+async function reconcileMatchState(match) {
+  const latestBall = await Ball.findOne({
+    matchId: match.matchId,
+    seq: { $gt: Number(match.currentSeq || 0) },
+  })
+    .sort({ seq: -1 })
+    .lean();
+
+  if (!latestBall || latestBall.seq <= Number(match.currentSeq || 0)) return false;
+
+  const state = latestBall.matchStateAfter;
+  if (!state || Number(state.currentSeq) !== Number(latestBall.seq)) {
+    throw new Error(
+      `Cannot safely recover ${match.matchId} after persisted ball ${latestBall.seq}; operator review is required`
+    );
+  }
+
+  const wasManuallyCompleted =
+    match.simulatorEnabled === false && match.phase === 'completed' && match.status === 'completed';
+  for (const key of [
+    'currentSeq',
+    'cycleId',
+    'innings',
+    'phase',
+    'target',
+    'status',
+    'statusText',
+    'scores',
+    'batterIndex',
+    'nonStrikerIndex',
+    'nextBatterIndex',
+    'bowlerIndex',
+    'currentPlayers',
+    'batterScoreCycleId',
+    'batterScoreInnings',
+    'batterScores',
+    'lastBallAt',
+  ]) {
+    if (state[key] !== undefined) match[key] = state[key];
+  }
+
+  if (wasManuallyCompleted) {
+    match.phase = 'completed';
+    match.status = 'completed';
+  }
+  match.simulatorEnabled = match.simulatorEnabled === false ? false : state.simulatorEnabled;
+  match.markModified('scores');
+  await match.save();
+  console.warn(`[simulator ${match.matchId}] recovered persisted ball seq=${latestBall.seq}`);
+  return true;
+}
+
+async function persistCommentary(ball, commentaryResult) {
+  if (ball.commentary === commentaryResult.commentary) return;
+  if (mongoose.connection.readyState !== 1 && Ball.updateOne === mongoose.Model.updateOne) {
+    if (typeof ball.save === 'function') {
+      ball.commentary = commentaryResult.commentary;
+      await ball.save();
+      return;
+    }
+    ball.commentary = commentaryResult.commentary;
+    return;
+  }
+
+  const updated = await Ball.updateOne(
+    { matchId: ball.matchId, seq: ball.seq },
+    { $set: { commentary: commentaryResult.commentary } }
+  );
+  const updatedCount = updated?.matchedCount ?? updated?.modifiedCount;
+  if (updatedCount === 0) {
+    throw new Error(`Persisted ball ${ball.matchId}:${ball.seq} disappeared before commentary update`);
+  }
+}
+
+function emitCommentary(ball, commentaryResult) {
+  emitEvent({
+    type: 'commentary',
+    matchId: ball.matchId,
+    cycleId: ball.cycleId,
+    seq: ball.seq,
+    innings: ball.innings,
+    over: ball.over,
+    ballInOver: ball.ballInOver,
+    commentary: commentaryResult.commentary,
+    source: commentaryResult.source,
+  });
+}
+
+function scheduleCommentary(ball, payload, options) {
+  if (commentaryInFlight.has(ball.matchId)) return;
+  commentaryInFlight.add(ball.matchId);
+  Promise.resolve()
+    .then(() =>
+      generateBallCommentary(payload, {
+        aiFn: options.commentaryAiFn,
+        timeoutMs: options.commentaryTimeoutMs,
+      })
+    )
+    .then(async (result) => {
+      if (result.source !== 'ai') return;
+      await persistCommentary(ball, result);
+      emitCommentary(ball, result);
+    })
+    .catch((err) => {
+      console.error(`[commentary ${ball.matchId}:${ball.seq}] background update failed:`, err.message);
+    })
+    .finally(() => commentaryInFlight.delete(ball.matchId));
+}
+
+async function runPostProcessing(ball, match, options = {}) {
+  if (options.shouldRun && !(await options.shouldRun())) {
+    throw new Error(`Simulator ownership lost before processing ${ball.matchId}:${ball.seq}`);
+  }
+
+  if (ball.overCompleted || ball.inningsEnded) {
+    try {
+      const scoredResult = await scoreCompletedOver({
+        matchId: ball.matchId,
+        cycleId: ball.cycleId,
+        innings: ball.innings,
+        over: ball.over,
+      });
+      if (scoredResult.scored > 0) {
+        emitEvent({
+          type: 'leaderboard_update',
+          matchId: ball.matchId,
+          innings: ball.innings,
+          over: ball.over,
+          actualRuns: scoredResult.actualRuns,
+          bucket: scoredResult.bucket,
+          scoredCount: scoredResult.scored,
+        });
+      }
+    } catch (err) {
+      throw new Error(`prediction scoring failed: ${err.message}`);
+    }
+  }
+
+  if (!ball.inningsEnded) return null;
+  if (options.shouldRun && !(await options.shouldRun())) {
+    throw new Error(`Simulator ownership lost before summarizing ${ball.matchId}:${ball.seq}`);
+  }
+
+  try {
+    const summaryMatch = {
+      ...(typeof match.toObject === 'function' ? match.toObject() : match),
+      ...ball.matchStateAfter,
+      matchId: ball.matchId,
+      cycleId: ball.cycleId,
+      innings: ball.innings,
+    };
+    const summary = await generateAndSaveInningsSummary(summaryMatch, ball.innings, {
+      aiFn: options.summaryAiFn,
+      timeoutMs: options.summaryTimeoutMs,
+      balls: await Ball.find({
+        matchId: ball.matchId,
+        cycleId: ball.cycleId,
+        innings: ball.innings,
+      })
+        .sort({ seq: 1 })
+        .lean(),
+    });
+    emitEvent(summary);
+    return summary;
+  } catch (err) {
+    throw new Error(`innings summary failed: ${err.message}`);
+  }
+}
+
+function schedulePostProcessing(matchId, shouldRun) {
+  if (postProcessingInFlight.has(matchId)) return;
+  postProcessingInFlight.add(matchId);
+
+  Promise.resolve()
+    .then(async () => {
+      while (true) {
+        if (shouldRun && !(await shouldRun())) return;
+        const pending = await Ball.findOne({
+          matchId,
+          postProcessingPending: true,
+        })
+          .sort({ seq: 1 })
+          .lean();
+        if (!pending || pending.postProcessingPending !== true) return;
+
+        const match = await Match.findOne({ matchId });
+        if (!match) throw new Error(`Match '${matchId}' not found during post-processing`);
+        await runPostProcessing(pending, match, { shouldRun });
+        if (shouldRun && !(await shouldRun())) return;
+        await Ball.updateOne(
+          { matchId, seq: pending.seq },
+          { $set: { postProcessingPending: false } }
+        );
+      }
+    })
+    .catch((err) => {
+      console.error(`[simulator ${matchId}] deferred post-processing failed:`, err.message);
+    })
+    .finally(() => postProcessingInFlight.delete(matchId));
 }
 
 const MATCH_PRESETS = {
@@ -143,10 +385,8 @@ export async function ensureDemoMatch(targetId = 'demo') {
       }
     }
 
-    // On server restart, make sure currentSeq is at least the highest persisted ball seq
-    const latestBall = await Ball.findOne({ matchId: preset.matchId }).sort({ seq: -1 }).lean();
-    if (latestBall && latestBall.seq > match.currentSeq) {
-      match.currentSeq = latestBall.seq;
+    const recovered = await reconcileMatchState(match);
+    if (recovered) {
       lineupUpdated = true;
     }
     if (lineupUpdated) await match.save();
@@ -176,6 +416,27 @@ export async function ensureDemoMatch(targetId = 'demo') {
 }
 
 export async function advanceMatchOnce(matchId = 'demo', options = {}) {
+  const normalizedId = String(matchId).toLowerCase();
+  if (!options.shouldRun && simulatorLeaseProvider) {
+    const lease = await simulatorLeaseProvider(normalizedId);
+    if (!lease) {
+      const err = new Error(`Simulator lease for '${normalizedId}' is unavailable`);
+      err.status = 503;
+      throw err;
+    }
+    try {
+      return await advanceMatchOnceWithLease(normalizedId, {
+        ...options,
+        shouldRun: lease.renew,
+      });
+    } finally {
+      await lease.release();
+    }
+  }
+  return advanceMatchOnceWithLease(normalizedId, options);
+}
+
+async function advanceMatchOnceWithLease(matchId, options = {}) {
   const randomFn = options.randomFn || Math.random;
   const normalizedId = String(matchId).toLowerCase();
   const match = await Match.findOne({ matchId: normalizedId });
@@ -185,14 +446,30 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     throw err;
   }
 
+  if (options.shouldRun && !(await options.shouldRun())) {
+    return { aborted: true, match: match.toPublicJSON() };
+  }
+  await reconcileMatchState(match);
+  if (options.isTick && match.simulatorEnabled === false) {
+    await options.onDisabled?.();
+    return { aborted: true, match: match.toPublicJSON() };
+  }
+  if (options.shouldRun && !(await options.shouldRun())) {
+    return { aborted: true, match: match.toPublicJSON() };
+  }
+
   // Handle innings break or completed match loop restarts automatically
   if (match.phase === 'innings_break') {
     match.innings = 2;
     match.phase = 'playing';
+    match.status = 'live';
     match.batterIndex = 0;
     match.nonStrikerIndex = 1;
     match.nextBatterIndex = 2;
     match.bowlerIndex = 0;
+    match.batterScoreCycleId = 0;
+    match.batterScoreInnings = 0;
+    match.batterScores = [];
     match.scores.push(createInitialInningsScore(2, match.teamB.shortName, match.teamA.shortName));
     match.statusText = `${match.teamB.name} need ${match.target} runs to win`;
     await match.save();
@@ -289,38 +566,6 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
 
   const nextSeq = match.currentSeq + 1;
 
-  const ball = await Ball.create({
-    matchId: match.matchId,
-    cycleId: match.cycleId,
-    seq: nextSeq,
-    innings: match.innings,
-    over,
-    ballInOver,
-    isLegal,
-    batter,
-    batterRuns,
-    batterMilestones,
-    bowler,
-    runs: totalRuns,
-    runsOffBat: outcome.runsOffBat,
-    extras: outcome.extras,
-    isWicket: outcome.isWicket,
-    wicket: outcome.isWicket
-      ? {
-          kind: outcome.wicketKind,
-          batterOut: batter,
-          fielder,
-        }
-      : null,
-    scoreboard: {
-      runs: updatedScore.runs,
-      wickets: updatedScore.wickets,
-      legalBalls: updatedScore.legalBalls,
-      overs: updatedScore.overs,
-      runRate: updatedScore.runRate,
-    },
-  });
-
   // Update striker/non-striker/bowler indices
   if (outcome.isWicket) {
     match.batterIndex = match.nextBatterIndex;
@@ -365,6 +610,7 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
       match.statusText = `Innings break — ${match.teamB.name} need ${match.target} runs`;
     } else {
       match.phase = 'completed';
+      match.status = 'completed';
       const firstScore = match.scores.find((s) => s.innings === 1)?.runs || 0;
       if (updatedScore.runs >= match.target) {
         const wktsLeft = 10 - updatedScore.wickets;
@@ -384,118 +630,95 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
     match.statusText = `${battingSquad.name} ${updatedScore.runs}/${updatedScore.wickets} (${updatedScore.overs} ov)`;
   }
 
+  const lastBallAt = new Date();
+  const inningsEnded = endCheck.ended;
+  const matchStateAfter = captureMatchState(match, nextSeq, lastBallAt);
+  const ballData = {
+    matchId: match.matchId,
+    cycleId: match.cycleId,
+    seq: nextSeq,
+    innings: match.innings,
+    over,
+    ballInOver,
+    isLegal,
+    batter,
+    batterRuns,
+    batterMilestones,
+    bowler,
+    runs: totalRuns,
+    runsOffBat: outcome.runsOffBat,
+    extras: outcome.extras,
+    isWicket: outcome.isWicket,
+    wicket: outcome.isWicket
+      ? {
+          kind: outcome.wicketKind,
+          batterOut: batter,
+          fielder,
+        }
+      : null,
+    scoreboard: {
+      runs: updatedScore.runs,
+      wickets: updatedScore.wickets,
+      legalBalls: updatedScore.legalBalls,
+      overs: updatedScore.overs,
+      runRate: updatedScore.runRate,
+    },
+    matchStateAfter,
+    overCompleted,
+    inningsEnded,
+    postProcessingPending: overCompleted || inningsEnded,
+  };
+  ballData.commentary = buildTemplateCommentary(formatBallEvent(ballData));
+
+  if (options.shouldRun && !(await options.shouldRun())) {
+    return { aborted: true, match: match.toPublicJSON() };
+  }
+  const ball = await Ball.create(ballData);
+  if (options.shouldRun && !(await options.shouldRun())) {
+    throw new Error(`Simulator ownership lost after persisting ${match.matchId}:${nextSeq}`);
+  }
+
   match.markModified('scores');
   await match.save();
 
-  const payload = {
-    type: 'ball',
-    matchId: match.matchId,
-    cycleId: ball.cycleId,
-    seq: ball.seq,
-    innings: ball.innings,
-    over: ball.over,
-    ballInOver: ball.ballInOver,
-    isLegal: ball.isLegal,
-    batter: ball.batter,
-    batterRuns: ball.batterRuns,
-    batterMilestones: ball.batterMilestones,
-    bowler: ball.bowler,
-    runs: ball.runs,
-    runsOffBat: ball.runsOffBat,
-    extras: ball.extras,
-    isWicket: ball.isWicket,
-    wicket: ball.wicket,
-    commentary: ball.commentary,
-    scoreboard: ball.scoreboard,
-    statusText: match.statusText,
-    currentPlayers: match.currentPlayers,
-    phase: match.phase,
-    target: match.target,
-    oversLimit: match.oversLimit,
-    simulatorEnabled: match.simulatorEnabled,
-    createdAt: ball.createdAt,
-  };
+  const payload = formatBallEvent(ball);
 
   if (options.isTick && haltedMatches.has(match.matchId)) {
     return { aborted: true, match: match.toPublicJSON() };
   }
   emitEvent(payload);
 
-  // Generate one-line commentary strictly from this ball's data AFTER ball is broadcast
-  let commentaryText = '';
-  let commentarySource = 'template';
-  try {
-    const commentaryResult = await generateBallCommentary(payload, {
-      aiFn: options.commentaryAiFn,
-    });
-    commentaryText = commentaryResult.commentary;
-    commentarySource = commentaryResult.source;
-
-    if (
-      mongoose.connection.readyState === 1 ||
-      Ball.updateOne !== mongoose.Model.updateOne
-    ) {
-      await Ball.updateOne(
-        { matchId: match.matchId, seq: ball.seq },
-        { $set: { commentary: commentaryText } }
-      );
-    } else if (typeof ball.save === 'function') {
-      ball.commentary = commentaryText;
-      await ball.save();
-    } else {
-      ball.commentary = commentaryText;
-    }
-
-    emitEvent({
-      type: 'commentary',
-      matchId: match.matchId,
-      cycleId: ball.cycleId,
-      seq: ball.seq,
-      innings: ball.innings,
-      over: ball.over,
-      ballInOver: ball.ballInOver,
-      commentary: commentaryText,
-      source: commentarySource,
-    });
-  } catch (err) {
-    console.error('[commentary generation error]', err.message);
-  }
-
-  // Score predictions automatically when an over completes or an innings ends mid-over
-  if (overCompleted || endCheck.ended) {
-    try {
-      const scoredResult = await scoreCompletedOver({
-        matchId: match.matchId,
-        cycleId: ball.cycleId,
-        innings: ball.innings,
-        over: ball.over,
-      });
-      if (scoredResult.scored > 0) {
-        emitEvent({
-          type: 'leaderboard_update',
-          matchId: match.matchId,
-          innings: ball.innings,
-          over: ball.over,
-          actualRuns: scoredResult.actualRuns,
-          bucket: scoredResult.bucket,
-          scoredCount: scoredResult.scored,
-        });
-      }
-    } catch (err) {
-      console.error('[prediction scoring error]', err.message);
-    }
-  }
-
-  // Generate 3-highlight innings summary (G2) when an innings ends
   let inningsSummary = null;
-  if (endCheck.ended) {
+  let commentaryText = ball.commentary || '';
+  let commentarySource = 'template';
+
+  if (options.deferEnrichment) {
+    scheduleCommentary(ball, payload, options);
+    schedulePostProcessing(match.matchId, options.shouldRun);
+  } else {
     try {
-      inningsSummary = await generateAndSaveInningsSummary(match, ball.innings, {
-        aiFn: options.summaryAiFn,
+      const result = await generateBallCommentary(payload, {
+        aiFn: options.commentaryAiFn,
+        timeoutMs: options.commentaryTimeoutMs,
       });
-      emitEvent(inningsSummary);
+      commentaryText = result.commentary;
+      commentarySource = result.source;
+      await persistCommentary(ball, result);
+      emitCommentary(ball, result);
     } catch (err) {
-      console.error('[innings summary error]', err.message);
+      console.error(`[commentary ${match.matchId}:${ball.seq}] generation failed:`, err.message);
+    }
+
+    if (ball.postProcessingPending) {
+      try {
+        inningsSummary = await runPostProcessing(ball, match, options);
+        await Ball.updateOne(
+          { matchId: ball.matchId, seq: ball.seq },
+          { $set: { postProcessingPending: false } }
+        );
+      } catch (err) {
+        console.error(`[simulator ${match.matchId}:${ball.seq}] post-processing failed:`, err.message);
+      }
     }
   }
 
@@ -510,38 +733,92 @@ export async function advanceMatchOnce(matchId = 'demo', options = {}) {
   };
 }
 
-export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS) {
+export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS, options = {}) {
   const normalizedId = String(matchId).toLowerCase();
   haltedMatches.delete(normalizedId);
-  if (timers.has(normalizedId)) {
-    clearInterval(timers.get(normalizedId));
-    timers.delete(normalizedId);
+  const previous = timers.get(normalizedId);
+  if (previous) {
+    clearInterval(previous.timer);
+    if (previous.leaseTimer) clearInterval(previous.leaseTimer);
+    previous.lease?.release().catch((err) => {
+      console.error(`[simulator ${normalizedId}] lease release failed:`, err.message);
+    });
   }
 
-  let runningTick = false;
-  const timer = setInterval(async () => {
-    if (runningTick || haltedMatches.has(normalizedId)) return;
-    runningTick = true;
+  const state = {
+    timer: null,
+    leaseTimer: null,
+    lease: null,
+    runningTick: false,
+  };
+  const leaseProvider = options.leaseProvider || simulatorLeaseProvider;
+
+  async function ensureLease() {
+    if (!leaseProvider) return true;
+    if (state.lease && (await state.lease.renew())) return true;
+    state.lease = await leaseProvider(normalizedId);
+    if (!state.lease) {
+      console.warn(`[simulator ${normalizedId}] waiting for distributed ownership lease`);
+      return false;
+    }
+    const acquiredLease = state.lease;
+    schedulePostProcessing(
+      normalizedId,
+      async () => state.lease === acquiredLease && (await acquiredLease.renew())
+    );
+    if (!state.leaseTimer) {
+      state.leaseTimer = setInterval(async () => {
+        try {
+          if (!state.lease || !(await state.lease.renew())) {
+            state.lease = null;
+          }
+        } catch (err) {
+          state.lease = null;
+          console.error(`[simulator ${normalizedId}] lease renewal failed:`, err.message);
+        }
+      }, LEASE_RENEW_INTERVAL_MS);
+    }
+    return true;
+  }
+
+  state.timer = setInterval(async () => {
+    if (state.runningTick || haltedMatches.has(normalizedId)) return;
+    state.runningTick = true;
     try {
-      await advanceMatchOnce(normalizedId, { isTick: true });
+      if (!(await ensureLease())) return;
+      const tickLease = state.lease;
+      await advanceMatchOnce(normalizedId, {
+        ...options,
+        isTick: true,
+        deferEnrichment: true,
+        onDisabled: options.onDisabled || (() => stopSimulatorLoop(normalizedId)),
+        shouldRun: tickLease
+          ? async () => state.lease === tickLease && (await tickLease.renew())
+          : options.shouldRun,
+      });
     } catch (err) {
       console.error(`[simulator ${normalizedId}] tick failed:`, err.message);
     } finally {
-      runningTick = false;
+      state.runningTick = false;
     }
   }, Math.max(500, Number(intervalMs) || DEFAULT_INTERVAL_MS));
 
-  timers.set(normalizedId, timer);
+  timers.set(normalizedId, state);
 }
 
 export function stopSimulatorLoop(matchId = 'demo') {
   const normalizedId = String(matchId).toLowerCase();
   haltedMatches.add(normalizedId);
-  const timer = timers.get(normalizedId);
-  if (timer) {
-    clearInterval(timer);
+  const state = timers.get(normalizedId);
+  if (state) {
+    clearInterval(state.timer);
+    if (state.leaseTimer) clearInterval(state.leaseTimer);
     timers.delete(normalizedId);
+    return state.lease?.release().catch((err) => {
+      console.error(`[simulator ${normalizedId}] lease release failed:`, err.message);
+    });
   }
+  return Promise.resolve();
 }
 
 export function emitSimulatorStatus(match, state = 'updated') {
@@ -558,8 +835,6 @@ export function emitSimulatorStatus(match, state = 'updated') {
   });
 }
 
-export function stopAllSimulators() {
-  for (const id of timers.keys()) {
-    stopSimulatorLoop(id);
-  }
+export async function stopAllSimulators() {
+  await Promise.all([...timers.keys()].map((id) => stopSimulatorLoop(id)));
 }

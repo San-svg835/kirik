@@ -12,6 +12,7 @@ import { createInitialInningsScore } from '../services/scoring.js';
 import { buildScorecardAndAnalytics } from '../services/scorecard.js';
 import { SAMPLE_MATCHES } from '../services/sampleDirectory.js';
 import { ActivityLog } from '../models/ActivityLog.js';
+import { formatBallEvent } from '../services/ballEvent.js';
 
 const router = Router();
 
@@ -60,28 +61,7 @@ router.get('/:id/balls', async (req, res, next) => {
       .lean();
 
     return res.json({
-      balls: balls.map((b) => ({
-        type: 'ball',
-        matchId: b.matchId,
-        cycleId: b.cycleId,
-        seq: b.seq,
-        innings: b.innings,
-        over: b.over,
-        ballInOver: b.ballInOver,
-        isLegal: b.isLegal,
-        batter: b.batter,
-        batterRuns: b.batterRuns,
-        batterMilestones: b.batterMilestones || [],
-        bowler: b.bowler,
-        runs: b.runs,
-        runsOffBat: b.runsOffBat,
-        extras: b.extras,
-        isWicket: b.isWicket,
-        wicket: b.wicket,
-        commentary: b.commentary || '',
-        scoreboard: b.scoreboard,
-        createdAt: b.createdAt,
-      })),
+      balls: balls.map(formatBallEvent),
     });
   } catch (err) {
     next(err);

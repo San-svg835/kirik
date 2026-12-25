@@ -2,6 +2,19 @@ import crypto from 'node:crypto';
 import { createClient } from 'redis';
 
 const CHANNEL_PREFIX = 'krikbuzz:events:';
+const LEASE_PREFIX = 'krikbuzz:simulator:lease:';
+const RENEW_LEASE_SCRIPT = `
+  if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("pexpire", KEYS[1], ARGV[2])
+  end
+  return 0
+`;
+const RELEASE_LEASE_SCRIPT = `
+  if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+  end
+  return 0
+`;
 
 export function createRedisPubSub({
   redisUrl = process.env.REDIS_URL || '',
@@ -13,6 +26,7 @@ export function createRedisPubSub({
   let subscriber = null;
   let connected = false;
   const remoteHandlers = new Set();
+  const ownedLeases = new Map();
 
   async function connect() {
     if (!redisUrl) {
@@ -84,12 +98,76 @@ export function createRedisPubSub({
     }
   }
 
+  async function acquireLease(resource, { leaseMs = 30000 } = {}) {
+    const normalizedResource = String(resource || '').trim().toLowerCase();
+    if (!normalizedResource) throw new Error('Lease resource is required');
+
+    if (!redisUrl) {
+      return {
+        renew: async () => true,
+        release: async () => {},
+      };
+    }
+    if (!connected || !publisher) return null;
+
+    const key = `${LEASE_PREFIX}${normalizedResource}`;
+    const current = ownedLeases.get(key);
+    if (current && (await current.renew())) return current;
+
+    const token = `${instanceId}:${crypto.randomUUID()}`;
+    try {
+      const result = await publisher.set(key, token, { NX: true, PX: leaseMs });
+      if (result !== 'OK') return null;
+    } catch (err) {
+      console.error(`[redis lease ${normalizedResource}] acquire failed:`, err.message);
+      return null;
+    }
+
+    let held = true;
+    const lease = {
+      renew: async () => {
+        if (!held || !connected || !publisher) return false;
+        try {
+          const renewed = await publisher.eval(RENEW_LEASE_SCRIPT, {
+            keys: [key],
+            arguments: [token, String(leaseMs)],
+          });
+          held = renewed === 1;
+          if (!held) ownedLeases.delete(key);
+          return held;
+        } catch (err) {
+          held = false;
+          ownedLeases.delete(key);
+          console.error(`[redis lease ${normalizedResource}] renewal failed:`, err.message);
+          return false;
+        }
+      },
+      release: async () => {
+        if (!held) return;
+        held = false;
+        ownedLeases.delete(key);
+        if (!connected || !publisher) return;
+        try {
+          await publisher.eval(RELEASE_LEASE_SCRIPT, {
+            keys: [key],
+            arguments: [token],
+          });
+        } catch (err) {
+          console.error(`[redis lease ${normalizedResource}] release failed:`, err.message);
+        }
+      },
+    };
+    ownedLeases.set(key, lease);
+    return lease;
+  }
+
   function onRemoteEvent(handler) {
     remoteHandlers.add(handler);
     return () => remoteHandlers.delete(handler);
   }
 
   async function close() {
+    await Promise.all([...ownedLeases.values()].map((lease) => lease.release()));
     connected = false;
     const tasks = [];
     if (subscriber) {
@@ -129,6 +207,7 @@ export function createRedisPubSub({
     channel,
     connect,
     publish,
+    acquireLease,
     onRemoteEvent,
     isConnected: () => connected,
     close,

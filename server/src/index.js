@@ -3,7 +3,13 @@ import { createApp } from './app.js';
 import { assertRequiredEnv, env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { createRedisPubSub } from './config/redis.js';
-import { ensureDemoMatch, onBallSimulated, startSimulatorLoop, stopAllSimulators } from './services/simulator.js';
+import {
+  ensureDemoMatch,
+  onBallSimulated,
+  setSimulatorLeaseProvider,
+  startSimulatorLoop,
+  stopAllSimulators,
+} from './services/simulator.js';
 import { ensureDirectorySeeded } from './services/seedDirectory.js';
 import { createWsHub } from './services/wsHub.js';
 import { deliverLocalEvent, publishEvent, setRemotePublisher, subscribeEvents } from './services/eventBus.js';
@@ -15,6 +21,7 @@ async function start() {
   // Connect optional Redis pub/sub for multi-instance scaling (G1)
   const redisBus = createRedisPubSub();
   const redisStatus = await redisBus.connect();
+  setSimulatorLeaseProvider((matchId) => redisBus.acquireLease(`match:${matchId}`));
   if (redisStatus.connected) {
     setRemotePublisher((event) => redisBus.publish(event));
     redisBus.onRemoteEvent((event) => deliverLocalEvent(event));
@@ -67,7 +74,7 @@ async function start() {
     unsubscribeSim();
     unsubscribeBus();
     setRemotePublisher(null);
-    stopAllSimulators();
+    await stopAllSimulators();
     await redisBus.close();
     await wsHub.close();
     server.close(async () => {

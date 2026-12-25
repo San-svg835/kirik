@@ -11,7 +11,11 @@ const { createApp } = await import('../src/app.js');
 const { User } = await import('../src/models/User.js');
 const { Match } = await import('../src/models/Match.js');
 const { Ball } = await import('../src/models/Ball.js');
-const { advanceMatchOnce, ensureDemoMatch } = await import('../src/services/simulator.js');
+const {
+  advanceMatchOnce,
+  ensureDemoMatch,
+  setSimulatorLeaseProvider,
+} = await import('../src/services/simulator.js');
 
 let app;
 const memoryUsers = new Map();
@@ -123,10 +127,17 @@ before(() => {
     };
   };
   Ball.findOne = (q) => ({
-    sort() {
+    sort(sortBy = {}) {
       return {
         lean: async () => {
-          const list = memoryBalls.filter((b) => b.matchId === q.matchId).sort((a, b) => b.seq - a.seq);
+          const list = memoryBalls.filter((b) => {
+            if (b.matchId !== q.matchId) return false;
+            if (q.seq?.$gt !== undefined && b.seq <= q.seq.$gt) return false;
+            if (q.postProcessingPending === true && b.postProcessingPending !== true) return false;
+            return true;
+          });
+          const direction = sortBy.seq === -1 ? -1 : 1;
+          list.sort((a, b) => direction * (a.seq - b.seq));
           return list[0] || null;
         },
       };
@@ -211,6 +222,8 @@ test('POST /api/matches/demo/simulate enforces admin role and returns sequential
   assert.equal(ballsRes.body.balls[0].seq, 2);
   assert.equal(typeof ballsRes.body.balls[0].batterRuns, 'number');
   assert.ok(Array.isArray(ballsRes.body.balls[0].batterMilestones));
+  assert.equal(ballsRes.body.balls[0].ball, ballsRes.body.balls[0].ballInOver);
+  assert.equal(ballsRes.body.balls[0].totalRuns, ballsRes.body.balls[0].runs);
 });
 
 test('ensureDemoMatch backfills the recorded 11-player lineups', async () => {
@@ -242,6 +255,91 @@ test('live match publishes the current striker, non-striker, and bowler from sim
     bowler: 'Mitchell Starc',
   });
   assert.deepEqual(result.match.currentPlayers, result.ball.currentPlayers);
+});
+
+test('simulator retries a ball persistence failure without advancing the stored match', async () => {
+  const originalCreate = Ball.create;
+  const originalFindOne = Match.findOne;
+  let failOnce = true;
+  Match.findOne = async ({ matchId }) => {
+    const stored = memoryMatches.get(matchId);
+    return stored
+      ? wrapMatch({
+          ...stored,
+          scores: stored.scores.map((score) => ({ ...score, extras: { ...score.extras } })),
+          currentPlayers: { ...stored.currentPlayers },
+        })
+      : null;
+  };
+  Ball.create = async (...args) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('injected ball persistence failure');
+    }
+    return originalCreate(...args);
+  };
+
+  try {
+    await assert.rejects(advanceMatchOnce('demo'), /injected ball persistence failure/);
+    assert.equal(memoryMatches.get('demo').currentSeq, 0);
+
+    const result = await advanceMatchOnce('demo');
+    assert.equal(result.ball.seq, 1);
+    assert.equal(memoryMatches.get('demo').currentSeq, 1);
+  } finally {
+    Ball.create = originalCreate;
+    Match.findOne = originalFindOne;
+  }
+});
+
+test('manual simulation fails closed when configured ownership is unavailable', async () => {
+  setSimulatorLeaseProvider(async () => null);
+  try {
+    await assert.rejects(
+      advanceMatchOnce('demo'),
+      (error) => error.status === 503 && /lease/.test(error.message)
+    );
+    assert.equal(memoryMatches.get('demo').currentSeq, 0);
+    assert.equal(memoryBalls.length, 0);
+  } finally {
+    setSimulatorLeaseProvider(null);
+  }
+});
+
+test('simulator recovers a persisted ball when saving its match state fails', async () => {
+  const originalFindOne = Match.findOne;
+  const persistedMatch = memoryMatches.get('demo');
+  let failInitialSave = true;
+  Match.findOne = async ({ matchId }) => {
+    const stored = memoryMatches.get(matchId);
+    if (!stored) return null;
+    const fresh = wrapMatch({
+      ...stored,
+      scores: stored.scores.map((score) => ({ ...score, extras: { ...score.extras } })),
+      currentPlayers: { ...stored.currentPlayers },
+      batterScores: [...(stored.batterScores || [])],
+    });
+    if (failInitialSave) {
+      fresh.save = async () => {
+        failInitialSave = false;
+        throw new Error('injected match persistence failure');
+      };
+    }
+    return fresh;
+  };
+
+  try {
+    await assert.rejects(advanceMatchOnce('demo'), /injected match persistence failure/);
+    assert.equal(memoryBalls.length, 1);
+    assert.equal(persistedMatch.currentSeq, 0);
+    assert.equal(memoryBalls[0].matchStateAfter.currentSeq, 1);
+
+    const recovered = await advanceMatchOnce('demo');
+    assert.equal(recovered.ball.seq, 2);
+    assert.equal(memoryMatches.get('demo').currentSeq, 2);
+  } finally {
+    Match.findOne = originalFindOne;
+  }
 });
 
 test('simulator never resets seq across cycle restarts', async () => {

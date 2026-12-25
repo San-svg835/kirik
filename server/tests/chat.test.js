@@ -104,11 +104,16 @@ after(() => {
 });
 
 test('moderateMessage uses AI when available and falls back to word filter on error', async () => {
+  let moderationTimeout;
   const blockedByAi = await moderateMessage('some borderline spam', {
-    aiFn: async () => 'BLOCK',
+    aiFn: async ({ timeoutMs }) => {
+      moderationTimeout = timeoutMs;
+      return 'BLOCK';
+    },
   });
   assert.equal(blockedByAi.allowed, false);
   assert.equal(blockedByAi.method, 'ai');
+  assert.equal(moderationTimeout, 3000);
 
   const allowedByAi = await moderateMessage('Great shot Virat!', {
     aiFn: async () => 'ALLOW',
