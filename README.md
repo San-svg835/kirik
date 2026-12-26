@@ -235,5 +235,6 @@ http://localhost:5000
 - [Architecture & Design Decisions](ARCHITECTURE.md)
 - [API & WebSocket Documentation](docs/API.md)
 - [Environment Variable Template](.env.example)
-- [x] **Phase 13 (bonus)**: Wicket push notifications, installable PWA with offline scorecard, voice Ask the Match
-- [ ] **Final Deployment**: Pending UI updates
+  
+- [x] **Phase 13 (bonus)**: Wickations, installable PWA with offline scorecard, voice Ask the Match
+- [ ] **Final Deployment**: Pending UI 
