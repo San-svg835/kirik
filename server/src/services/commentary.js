@@ -176,6 +176,7 @@ export async function generateBallCommentary(ballInput, options = {}) {
   if (aiAvailable && productionCooldownElapsed && canUseAiCommentary()) {
     if (!hasInjectedAiFn) lastProductionAiCallAt = now;
     recordAiCommentaryCall();
+
     try {
       const raw = await aiFn({
         systemPrompt:
@@ -183,16 +184,22 @@ export async function generateBallCommentary(ballInput, options = {}) {
         prompt: `Delivery JSON:\n${JSON.stringify(ballOnly)}`,
         timeoutMs: options.timeoutMs || 2000,
       });
+
       const line = sanitizeOneLine(raw);
+
       if (line && line.length <= 240 && isEventFaithful(line, ballOnly)) {
+        console.info('[Commentary] AI commentary generated and verified.');
+
         return {
           commentary: line,
           source: 'ai',
         };
       }
+
+      console.warn('[Commentary] AI commentary rejected by validation.');
     } catch (err) {
+      console.error('[Commentary] AI provider failed:', err?.message || err);
       options.onAiError?.(err);
-      // Fall back cleanly to template if AI fails, times out, or is rate limited
     }
   }
 
