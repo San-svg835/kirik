@@ -929,19 +929,29 @@ export async function answerMatchQuestion(matchId, question, options = {}) {
         timeoutMs: options.timeoutMs || 3500,
       });
 
+      console.info('[AskMatch] AI provider returned a response.');
+
       const cleaned = String(aiRaw || '').replace(/\s+/g, ' ').trim();
+
       if (cleaned) {
         const check = verifyNoInventedNumbers(cleaned, plan.factsPayload, plan.draft, facts);
+
         if (check.valid) {
+          console.info('[AskMatch] AI response passed verification.');
+
           return {
             answer: cleaned,
             grounded: true,
             source: 'ai',
           };
         }
+
+        console.warn('[AskMatch] AI response failed numeric verification.');
+      } else {
+        console.warn('[AskMatch] AI returned an empty response.');
       }
-    } catch {
-      // Fall back to deterministic factual draft if AI fails or times out
+    } catch (err) {
+      console.error('[AskMatch] AI provider failed:', err?.message || err);
     }
   }
 
