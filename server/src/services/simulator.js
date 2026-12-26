@@ -17,6 +17,7 @@ import { generateAndSaveInningsSummary } from './inningsSummary.js';
 import { formatBallEvent } from './ballEvent.js';
 
 const DEFAULT_INTERVAL_MS = 2500;
+const DEMO_MAX_INTERVAL_MS = 3000;
 const LEASE_RENEW_INTERVAL_MS = 10000;
 const BACKGROUND_TASK_CONCURRENCY = 4;
 const MAX_BACKGROUND_QUEUE_SIZE = 32;
@@ -35,6 +36,7 @@ const timers = new Map();
 const listeners = new Set();
 const haltedMatches = new Set();
 const activeTickMatches = new Set();
+const matchLocks = new Map();
 const activeCommentaryMatches = new Set();
 const activePostProcessingMatches = new Set();
 const backgroundQueue = [];
@@ -46,6 +48,46 @@ let simulatorLeaseProvider = null;
 
 export function isSimulatorRunning(matchId = 'demo') {
   return timers.has(String(matchId).toLowerCase());
+}
+
+export function normalizeSimulationInterval(
+  matchId = 'demo',
+  rawSpeedMs,
+  fallbackMs = DEFAULT_INTERVAL_MS
+) {
+  const normalizedId = String(matchId || 'demo').toLowerCase();
+  const safeFallback =
+    Number.isFinite(Number(fallbackMs)) && Number(fallbackMs) >= 500
+      ? normalizedId === 'demo'
+        ? Math.min(DEMO_MAX_INTERVAL_MS, Number(fallbackMs))
+        : Math.min(10000, Number(fallbackMs))
+      : DEFAULT_INTERVAL_MS;
+  const parsed = Number(rawSpeedMs);
+  if (!Number.isFinite(parsed) || parsed < 500) {
+    return safeFallback;
+  }
+  if (normalizedId === 'demo' && parsed > DEMO_MAX_INTERVAL_MS) {
+    return safeFallback;
+  }
+  return Math.min(10000, parsed);
+}
+
+function withMatchLock(matchId, fn) {
+  const normalizedId = String(matchId || 'demo').toLowerCase();
+  const prev = matchLocks.get(normalizedId) || Promise.resolve();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => gate);
+  matchLocks.set(normalizedId, chained);
+
+  return prev.then(fn).finally(() => {
+    release();
+    if (matchLocks.get(normalizedId) === chained) {
+      matchLocks.delete(normalizedId);
+    }
+  });
 }
 
 export function setSimulatorLeaseProvider(provider) {
@@ -654,23 +696,25 @@ export async function ensureDemoMatch(targetId = 'demo') {
 
 export async function advanceMatchOnce(matchId = 'demo', options = {}) {
   const normalizedId = String(matchId).toLowerCase();
-  if (!options.shouldRun && simulatorLeaseProvider) {
-    const lease = await simulatorLeaseProvider(normalizedId);
-    if (!lease) {
-      const err = new Error(`Simulator lease for '${normalizedId}' is unavailable`);
-      err.status = 503;
-      throw err;
+  return withMatchLock(normalizedId, async () => {
+    if (!options.shouldRun && simulatorLeaseProvider) {
+      const lease = await simulatorLeaseProvider(normalizedId);
+      if (!lease) {
+        const err = new Error(`Simulator lease for '${normalizedId}' is unavailable`);
+        err.status = 503;
+        throw err;
+      }
+      try {
+        return await advanceMatchOnceWithLease(normalizedId, {
+          ...options,
+          shouldRun: lease.renew,
+        });
+      } finally {
+        await lease.release();
+      }
     }
-    try {
-      return await advanceMatchOnceWithLease(normalizedId, {
-        ...options,
-        shouldRun: lease.renew,
-      });
-    } finally {
-      await lease.release();
-    }
-  }
-  return advanceMatchOnceWithLease(normalizedId, options);
+    return advanceMatchOnceWithLease(normalizedId, options);
+  });
 }
 
 async function advanceMatchOnceWithLease(matchId, options = {}) {
@@ -927,10 +971,24 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
   }
 
   const matchUpdateStartedAt = scheduler.now();
+  const expectedPrevSeq = Number(match.currentSeq || 0);
   match.currentSeq = nextSeq;
   match.markModified('scores');
   try {
-    await match.save();
+    if (mongoose.connection.readyState === 1) {
+      const casUpdated = await Match.findOneAndUpdate(
+        { matchId: match.matchId, currentSeq: expectedPrevSeq },
+        { $set: { ...matchStateAfter, currentSeq: nextSeq } },
+        { new: true }
+      );
+      if (!casUpdated) {
+        throw new Error(
+          `Simulator write fenced for '${match.matchId}': expected seq=${expectedPrevSeq} was already superseded`
+        );
+      }
+    } else {
+      await match.save();
+    }
   } catch (saveError) {
     retainPendingBallBroadcast(ball);
     let persistedMatch;
@@ -1012,7 +1070,7 @@ async function advanceMatchOnceWithLease(matchId, options = {}) {
 
 export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERVAL_MS, options = {}) {
   const normalizedId = String(matchId).toLowerCase();
-  const normalizedIntervalMs = Math.max(500, Number(intervalMs) || DEFAULT_INTERVAL_MS);
+  const normalizedIntervalMs = normalizeSimulationInterval(normalizedId, intervalMs);
   haltedMatches.delete(normalizedId);
   const previous = timers.get(normalizedId);
   if (previous) {
@@ -1032,6 +1090,7 @@ export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERV
     leaseTimer: null,
     lease: null,
     runningTick: false,
+    runningPromise: null,
     stopped: false,
     scheduler,
     options,
@@ -1177,14 +1236,19 @@ export function startSimulatorLoop(matchId = 'demo', intervalMs = DEFAULT_INTERV
       recordTickMetrics(state, timing, 'skipped');
       return;
     }
-    void runTick(timing);
+    const tickPromise = runTick(timing).finally(() => {
+      if (state.runningPromise === tickPromise) {
+        state.runningPromise = null;
+      }
+    });
+    state.runningPromise = tickPromise;
   }
 
   state.scheduleNextTick = scheduleNextTick;
   scheduleNextTick();
 }
 
-export function stopSimulatorLoop(matchId = 'demo') {
+export async function stopSimulatorLoop(matchId = 'demo', { drainMs = 5000 } = {}) {
   const normalizedId = String(matchId).toLowerCase();
   haltedMatches.add(normalizedId);
   const state = timers.get(normalizedId);
@@ -1196,17 +1260,31 @@ export function stopSimulatorLoop(matchId = 'demo') {
     cancelQueuedBackgroundTasks(normalizedId);
     lastCommentaryScheduledSeq.delete(normalizedId);
     state.leaseTimer = null;
+
+    if (state.runningPromise) {
+      let drainTimer;
+      await Promise.race([
+        state.runningPromise.catch(() => {}),
+        new Promise((resolve) => {
+          drainTimer = state.scheduler.setTimeout(resolve, Math.max(0, drainMs));
+        }),
+      ]).finally(() => {
+        if (drainTimer !== undefined) state.scheduler.clearTimeout(drainTimer);
+      });
+    }
+
     const lease = state.lease;
     state.lease = null;
-    return lease?.release().catch((err) => {
-      console.error(JSON.stringify({
-        event: 'simulator_lease_release_failure',
-        matchId: normalizedId,
-        error: err.message,
-      }));
-    }) || Promise.resolve();
+    if (lease) {
+      await lease.release().catch((err) => {
+        console.error(JSON.stringify({
+          event: 'simulator_lease_release_failure',
+          matchId: normalizedId,
+          error: err.message,
+        }));
+      });
+    }
   }
-  return Promise.resolve();
 }
 
 export function emitSimulatorStatus(match, state = 'updated') {
@@ -1223,6 +1301,6 @@ export function emitSimulatorStatus(match, state = 'updated') {
   });
 }
 
-export async function stopAllSimulators() {
-  await Promise.all([...timers.keys()].map((id) => stopSimulatorLoop(id)));
+export async function stopAllSimulators(options = {}) {
+  await Promise.all([...timers.keys()].map((id) => stopSimulatorLoop(id, options)));
 }

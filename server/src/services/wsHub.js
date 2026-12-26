@@ -4,6 +4,7 @@ import { formatBallEvent } from './ballEvent.js';
 
 const MAX_REPLAY_BUFFER_EVENTS = 1000;
 const MAX_SOCKET_BUFFERED_BYTES = 1024 * 1024;
+const REPLAY_BATCH_SIZE = 500;
 
 function sendJson(ws, payload) {
   if (ws.readyState !== WebSocket.OPEN) return false;
@@ -28,11 +29,13 @@ function sendJson(ws, payload) {
 
 export function createWsHub(server, options = {}) {
   const path = options.path || '/ws';
-  const fetchBallsAfter =
+  const replayBatchSize = Math.max(1, Number(options.replayBatchSize) || REPLAY_BATCH_SIZE);
+  const fetchBallsBatch =
     options.fetchBallsAfter ||
-    (async (matchId, since) =>
+    (async (matchId, since, limit = replayBatchSize) =>
       Ball.find({ matchId, seq: { $gt: since } })
         .sort({ seq: 1 })
+        .limit(limit)
         .lean());
 
   const wss = new WebSocketServer({ server, path });
@@ -158,21 +161,32 @@ export function createWsHub(server, options = {}) {
     });
 
     try {
-      const missedBalls = await fetchBallsAfter(matchId, since);
+      let replayCursor = since;
+      while (true) {
+        const missedBalls = await fetchBallsBatch(matchId, replayCursor, replayBatchSize);
 
-      if (ws.readyState !== WebSocket.OPEN) {
-        removeClient(client);
-        return;
-      }
+        if (ws.readyState !== WebSocket.OPEN) {
+          removeClient(client);
+          return;
+        }
 
-      // Send all missed balls strictly in order
-      for (const ball of missedBalls) {
-        if (ball.seq > client.lastSentSeq) {
-          if (!sendJson(ws, formatBallEvent(ball))) {
-            removeClient(client);
-            return;
+        // Send all missed balls strictly in order
+        for (const ball of missedBalls) {
+          if (ball.seq > client.lastSentSeq) {
+            if (!sendJson(ws, formatBallEvent(ball))) {
+              removeClient(client);
+              return;
+            }
+            client.lastSentSeq = ball.seq;
           }
-          client.lastSentSeq = ball.seq;
+          if (ball.seq > replayCursor) {
+            replayCursor = ball.seq;
+          }
+        }
+
+        // Custom single-shot fetchBallsAfter options (used in tests) return all items in one call
+        if (options.fetchBallsAfter || missedBalls.length < replayBatchSize) {
+          break;
         }
       }
 

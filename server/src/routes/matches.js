@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import {
   advanceMatchOnce,
   emitSimulatorStatus,
+  normalizeSimulationInterval,
   startSimulatorLoop,
   stopSimulatorLoop,
 } from '../services/simulator.js';
@@ -149,7 +150,15 @@ router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) =
         match.scores = [createInitialInningsScore(1, match.teamA.shortName, match.teamB.shortName)];
       }
       await match.save();
-      const intervalMs = Number(req.body?.speedMs) || match.simulationSpeedMs || Number(process.env.SIMULATOR_INTERVAL_MS) || 2500;
+      const intervalMs = normalizeSimulationInterval(
+        matchId,
+        req.body?.speedMs ?? match.simulationSpeedMs,
+        normalizeSimulationInterval(matchId, process.env.SIMULATOR_INTERVAL_MS, 2500)
+      );
+      if (match.simulationSpeedMs !== intervalMs) {
+        match.simulationSpeedMs = intervalMs;
+        await match.save();
+      }
       startSimulatorLoop(matchId, intervalMs);
       emitSimulatorStatus(match, action);
       await recordLog(`Simulation ${action} (${intervalMs}ms)`);
@@ -170,7 +179,7 @@ router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) =
     if (action === 'speed') {
       const match = await Match.findOne({ matchId });
       if (!match) return res.status(404).json({ error: `Match '${matchId}' not found` });
-      const speedMs = Math.min(10000, Math.max(500, Number(req.body?.speedMs) || 2500));
+      const speedMs = normalizeSimulationInterval(matchId, req.body?.speedMs, 2500);
       match.simulationSpeedMs = speedMs;
       await match.save();
       if (match.simulatorEnabled) {
@@ -234,7 +243,11 @@ router.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, next) =
       match.bowlerIndex = 0;
       match.statusText = `Cycle #${match.cycleId}: ${match.teamA.name} batting first`;
       await match.save();
-      const intervalMs = match.simulationSpeedMs || Number(process.env.SIMULATOR_INTERVAL_MS) || 2500;
+      const intervalMs = normalizeSimulationInterval(
+        matchId,
+        match.simulationSpeedMs,
+        normalizeSimulationInterval(matchId, process.env.SIMULATOR_INTERVAL_MS, 2500)
+      );
       startSimulatorLoop(matchId, intervalMs);
       emitSimulatorStatus(match, 'restarted');
       await recordLog(`Restarted match cycle #${match.cycleId}`);

@@ -28,6 +28,59 @@ let app;
 const memoryMatches = new Map();
 const memoryBalls = [];
 const orig = {};
+const cooldownTestBall = {
+  seq: 1,
+  innings: 1,
+  over: 0,
+  ballInOver: 1,
+  isLegal: true,
+  batter: 'Rohit Sharma',
+  bowler: 'Mitchell Starc',
+  runs: 0,
+  runsOffBat: 0,
+  extras: { type: 'none', runs: 0 },
+  isWicket: false,
+  wicket: null,
+};
+
+function mockProductionGemini(startAt) {
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalAiProvider = process.env.AI_PROVIDER;
+  let now = startAt;
+  let calls = 0;
+
+  Date.now = () => now;
+  process.env.AI_PROVIDER = 'gemini';
+  process.env.GEMINI_API_KEY = 'test-key';
+  globalThis.fetch = async () => {
+    calls += 1;
+    return {
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'Rohit plays it late to point.' }] } }],
+      }),
+    };
+  };
+
+  return {
+    get calls() {
+      return calls;
+    },
+    setTime(value) {
+      now = value;
+    },
+    restore() {
+      Date.now = originalNow;
+      globalThis.fetch = originalFetch;
+      if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalApiKey;
+      if (originalAiProvider === undefined) delete process.env.AI_PROVIDER;
+      else process.env.AI_PROVIDER = originalAiProvider;
+    },
+  };
+}
 
 function wrapMatch(data) {
   return {
@@ -201,6 +254,54 @@ test('generateBallCommentary uses AI one-liner when available and falls back to 
   assert.equal(fallback.commentary, buildTemplateCommentary(ball));
 });
 
+test('production commentary calls share a 15-second cooldown while injected AI bypasses it', async () => {
+  const provider = mockProductionGemini(100_000);
+  try {
+    const first = await generateBallCommentary({ ...cooldownTestBall, matchId: 'demo' });
+    assert.equal(first.source, 'ai');
+    assert.equal(provider.calls, 1);
+
+    provider.setTime(100_001);
+    const injected = await generateBallCommentary(
+      { ...cooldownTestBall, matchId: 'demo-2' },
+      { aiFn: async () => 'Injected commentary remains available.' }
+    );
+    assert.equal(injected.source, 'ai');
+
+    provider.setTime(114_999);
+    const cooledDown = await generateBallCommentary({ ...cooldownTestBall, matchId: 'demo-2' });
+    assert.equal(cooledDown.source, 'template');
+    assert.equal(cooledDown.commentary, buildTemplateCommentary(cooldownTestBall));
+    assert.equal(provider.calls, 1);
+
+    provider.setTime(115_000);
+    const afterCooldown = await generateBallCommentary({
+      ...cooldownTestBall,
+      matchId: 'demo-2',
+    });
+    assert.equal(afterCooldown.source, 'ai');
+    assert.equal(provider.calls, 2);
+  } finally {
+    provider.restore();
+  }
+});
+
+test('resetCommentaryRateLimit resets the production cooldown', async () => {
+  const provider = mockProductionGemini(200_000);
+  try {
+    assert.equal((await generateBallCommentary(cooldownTestBall)).source, 'ai');
+    provider.setTime(200_001);
+    assert.equal((await generateBallCommentary(cooldownTestBall)).source, 'template');
+    assert.equal(provider.calls, 1);
+
+    resetCommentaryRateLimit();
+    assert.equal((await generateBallCommentary(cooldownTestBall)).source, 'ai');
+    assert.equal(provider.calls, 2);
+  } finally {
+    provider.restore();
+  }
+});
+
 test('commentary adds verified chase pressure and rejects invented wickets or boundaries', async () => {
   const ball = {
     seq: 115,
@@ -251,6 +352,37 @@ test('simulator emits type: "ball" first, then a separate type: "commentary" lin
     assert.equal(memoryBalls[0].commentary, '0.1 Boom! Massive six down the ground!');
   } finally {
     unsub();
+  }
+});
+
+test('simulator persists and broadcasts the ball when production commentary is cooling down', async () => {
+  const provider = mockProductionGemini(Date.now());
+  const events = [];
+  const unsubscribe = onBallSimulated((event) => events.push(event));
+
+  try {
+    assert.equal((await generateBallCommentary(cooldownTestBall)).source, 'ai');
+    const result = await advanceMatchOnce('demo', {
+      outcome: {
+        runsOffBat: 0,
+        extras: { type: 'none', runs: 0 },
+        isWicket: false,
+        wicketKind: null,
+      },
+    });
+
+    assert.equal(provider.calls, 1);
+    assert.equal(memoryBalls.length, 1);
+    assert.equal(events[0].type, 'ball');
+    assert.equal(events[0].seq, memoryBalls[0].seq);
+    assert.equal(events.length, 2);
+    assert.equal(events[1].type, 'commentary');
+    assert.equal(memoryBalls[0].commentary, buildTemplateCommentary(memoryBalls[0]));
+    assert.equal(events[1].commentary, memoryBalls[0].commentary);
+    assert.equal(result.commentarySource, 'template');
+  } finally {
+    unsubscribe();
+    provider.restore();
   }
 });
 
@@ -345,6 +477,74 @@ test('answerMatchQuestion rejects AI output that invents numbers and falls back 
   assert.equal(facts.topBatter.runs, 4);
 });
 
+test('player statistics are validated against the named batter or bowler', () => {
+  const batter = {
+    name: 'Rohit Sharma',
+    innings: 1,
+    runs: 40,
+    ballsFaced: 30,
+    fours: 4,
+    sixes: 2,
+    strikeRate: 133.33,
+  };
+  const bowler = {
+    name: 'Mitchell Starc',
+    innings: 1,
+    runsConceded: 25,
+    wickets: 2,
+    overs: 4,
+    economy: 6.25,
+  };
+  const factsPayload = { batter, bowler };
+  const allFacts = { batters: [batter], bowlers: [bowler] };
+
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Rohit Sharma scored 40 runs, while Mitchell Starc conceded 25 runs.',
+      factsPayload,
+      '',
+      allFacts
+    ).valid,
+    true
+  );
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Rohit Sharma scored 25 runs.',
+      factsPayload,
+      '',
+      allFacts
+    ).valid,
+    false
+  );
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Mitchell Starc conceded 40 runs.',
+      factsPayload,
+      '',
+      allFacts
+    ).valid,
+    false
+  );
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Rohit Sharma and Mitchell Starc both contributed to the match.',
+      factsPayload,
+      '',
+      allFacts
+    ).valid,
+    true
+  );
+
+  const invented = verifyNoInventedNumbers(
+    'Rohit Sharma scored 41 runs.',
+    factsPayload,
+    '',
+    allFacts
+  );
+  assert.equal(invented.valid, false);
+  assert.equal(invented.inventedToken, '41');
+});
+
 test('general cricket questions are refused without querying match data or invoking AI', async () => {
   const originalFindOne = Match.findOne;
   let aiCalled = false;
@@ -414,4 +614,59 @@ test('match follow-ups use prior question context while preserving database erro
   } finally {
     Match.findOne = originalFindOne;
   }
+});
+
+test('multi-innings player stats preserve innings-specific validation and scored-off-balls phrasing', () => {
+  const inn1Batter = {
+    name: 'Rohit Sharma',
+    innings: 1,
+    runs: 50,
+    ballsFaced: 32,
+    fours: 6,
+    sixes: 2,
+    strikeRate: 156.25,
+  };
+  const inn2Batter = {
+    name: 'Rohit Sharma',
+    innings: 2,
+    runs: 25,
+    ballsFaced: 18,
+    fours: 3,
+    sixes: 1,
+    strikeRate: 138.89,
+  };
+  const allFacts = { batters: [inn1Batter, inn2Batter], bowlers: [] };
+
+  // Valid multi-innings claims + "scored 50 off 32 balls" phrasing
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Rohit Sharma scored 50 off 32 balls in the 1st innings, and 25 runs in the 2nd innings.',
+      { batter: inn1Batter },
+      '',
+      allFacts
+    ).valid,
+    true
+  );
+
+  // Cross-innings misattribution (1st innings runs claimed for 2nd innings) must fail
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Rohit Sharma scored 50 runs in the 2nd innings.',
+      { batter: inn1Batter },
+      '',
+      allFacts
+    ).valid,
+    false
+  );
+
+  // Swapped "scored 32 off 32 balls" (ballsFaced used as runs) must fail
+  assert.equal(
+    verifyNoInventedNumbers(
+      'Rohit Sharma scored 32 off 32 balls.',
+      { batter: inn1Batter },
+      '',
+      allFacts
+    ).valid,
+    false
+  );
 });

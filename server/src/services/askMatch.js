@@ -645,18 +645,228 @@ function collectAllowedNumberValues(obj, out = new Set()) {
   return out;
 }
 
-export function verifyNoInventedNumbers(aiAnswer, factsPayload, draft) {
+function collectPlayerMetricMatches(text, records) {
+  const uniqueNames = new Set(records.map(({ player }) => player.name.toLowerCase()));
+  const lastNameCounts = new Map();
+  for (const name of uniqueNames) {
+    const lastName = name.split(/\s+/).at(-1);
+    lastNameCounts.set(lastName, (lastNameCounts.get(lastName) || 0) + 1);
+  }
+
+  const mentions = [];
+  for (const record of records) {
+    const fullName = record.player.name.toLowerCase();
+    const lastName = fullName.split(/\s+/).at(-1);
+    const names = [fullName];
+    if (lastName.length >= 4 && lastNameCounts.get(lastName) === 1) {
+      names.push(lastName);
+    }
+
+    for (const name of names) {
+      let index = text.indexOf(name);
+      while (index !== -1) {
+        const end = index + name.length;
+        const hasWordBoundaries =
+          (index === 0 || !/[a-z0-9]/i.test(text[index - 1])) &&
+          (end === text.length || !/[a-z0-9]/i.test(text[end]));
+        if (hasWordBoundaries) mentions.push({ start: index, end, record });
+        index = text.indexOf(name, index + 1);
+      }
+    }
+  }
+
+  const definitions = [
+    { role: 'batter', metric: 'ballsFaced', pattern: /(\d+(?:\.\d+)?)\s+balls?\b/gi },
+    { role: 'batter', metric: 'fours', pattern: /(\d+(?:\.\d+)?)\s+fours?\b/gi },
+    { role: 'batter', metric: 'sixes', pattern: /(\d+(?:\.\d+)?)\s+six(?:es)?\b/gi },
+    {
+      role: 'batter',
+      metric: 'strikeRate',
+      pattern: /strike\s*rate(?:\s+of)?\s+(\d+(?:\.\d+)?)/gi,
+    },
+    { role: 'bowler', metric: 'wickets', pattern: /(\d+(?:\.\d+)?)\s+wickets?\b/gi },
+    { role: 'bowler', metric: 'overs', pattern: /(\d+(?:\.\d+)?)\s+overs?\b/gi },
+    {
+      role: 'batter',
+      metric: 'runs',
+      pattern: /\b(?:scored|made|hit|struck)\s+(\d+(?:\.\d+)?)\s+(?:off|from)\s+\d+(?:\s+balls?)?\b/gi,
+    },
+    {
+      role: 'batter',
+      metric: 'runs',
+      pattern: /(\d+(?:\.\d+)?)\s+runs?\b/gi,
+      ambiguousRole: true,
+    },
+    {
+      role: 'bowler',
+      metric: 'economy',
+      pattern: /economy(?:\s+rate)?(?:\s+of)?\s+(\d+(?:\.\d+)?)/gi,
+    },
+  ];
+  const verified = [];
+
+  for (const definition of definitions) {
+    for (const match of text.matchAll(definition.pattern)) {
+      const metricStart = match.index;
+      const metricEnd = metricStart + match[0].length;
+      let clauseStart = 0;
+      let clauseEnd = text.length;
+      for (const boundary of text.matchAll(/[!?;]|\.(?=\s)/g)) {
+        if (
+          boundary[0] === '.' &&
+          /(?:^|\s)[a-z]\.$/i.test(text.slice(0, boundary.index + 1))
+        ) {
+          continue;
+        }
+        if (boundary.index < metricStart) clauseStart = boundary.index + 1;
+        else if (boundary.index >= metricEnd) {
+          clauseEnd = boundary.index;
+          break;
+        }
+      }
+
+      const nearby = mentions
+        .filter((mention) => mention.start >= clauseStart && mention.end <= clauseEnd)
+        .map((mention) => ({
+          ...mention,
+          distance:
+            mention.end <= metricStart
+              ? metricStart - mention.end
+              : mention.start >= metricEnd
+                ? mention.start - metricEnd
+                : 0,
+        }));
+      if (nearby.length === 0) continue;
+      const closestDistance = Math.min(...nearby.map((mention) => mention.distance));
+      const closest = nearby.filter((mention) => mention.distance === closestDistance);
+      const metricToken = match[1];
+      const metricValue = Number(metricToken);
+
+      let role = definition.role;
+      if (definition.ambiguousRole) {
+        const reference = closest[0];
+        const roleContext =
+          (reference.start < metricStart
+            ? text.slice(reference.end, metricStart)
+            : text.slice(metricEnd, reference.start)) +
+          ' ' +
+          text.slice(Math.max(clauseStart, reference.start - 18), reference.start);
+        if (/\b(conced(?:e|es|ed|ing)|bowler|bowling)\b/i.test(roleContext)) {
+          role = 'bowler';
+        } else if (/\b(score(?:s|d|ing)?|made|hit|batter|batsman|batting)\b/i.test(roleContext)) {
+          role = 'batter';
+        } else {
+          const roles = new Set(closest.map((mention) => mention.record.role));
+          if (roles.size !== 1) {
+            return { valid: false, inventedToken: metricToken, verified };
+          }
+          role = [...roles][0];
+        }
+      }
+
+      const roleMatches = closest.filter((mention) => mention.record.role === role);
+      if (roleMatches.length === 0) {
+        return { valid: false, inventedToken: metricToken, verified };
+      }
+      const playerIdentities = new Set(
+        roleMatches.map((mention) => mention.record.player.name.toLowerCase())
+      );
+      if (playerIdentities.size > 1) {
+        return { valid: false, inventedToken: metricToken, verified };
+      }
+
+      const inningsMatches = [
+        ...[...text.slice(clauseStart, clauseEnd).matchAll(/\b(?:(1st|first)|(2nd|second))\s+innings\b|\binnings\s*#?\s*(1|2)\b/gi)].map(
+          (m) => ({
+            innings: m[1] || m[3] === '1' ? 1 : 2,
+            pos: clauseStart + m.index,
+            dist: Math.abs(clauseStart + m.index - metricStart),
+          })
+        ),
+      ].sort((a, b) => a.dist - b.dist);
+      const inningsHint = inningsMatches[0]?.innings ?? null;
+      const scopedMatches =
+        inningsHint !== null
+          ? roleMatches.filter((mention) => Number(mention.record.player.innings) === inningsHint)
+          : roleMatches;
+      if (scopedMatches.length === 0) {
+        return { valid: false, inventedToken: metricToken, verified };
+      }
+
+      const metric = definition.ambiguousRole
+        ? role === 'bowler'
+          ? 'runsConceded'
+          : 'runs'
+        : definition.metric;
+      const targetMatches = scopedMatches.filter((mention) => mention.record.isTarget);
+      const candidates =
+        inningsHint !== null || targetMatches.length === 0 ? scopedMatches : targetMatches;
+      const matched = candidates.some((mention) => {
+        const expected = mention.record.player[metric];
+        return (
+          expected !== undefined &&
+          expected !== null &&
+          expected !== '' &&
+          Number.isFinite(Number(expected)) &&
+          metricValue === Number(expected)
+        );
+      });
+      if (!matched) {
+        return { valid: false, inventedToken: metricToken, verified };
+      }
+      verified.push(metricValue);
+      if (inningsHint !== null) verified.push(inningsHint);
+    }
+  }
+
+  return { valid: true, verified };
+}
+
+export function verifyNoInventedNumbers(aiAnswer, factsPayload, draft, allFacts = null) {
   const allowed = new Set();
   collectAllowedNumberValues(factsPayload, allowed);
   collectAllowedNumberValues(draft, allowed);
 
-  const used = extractNumbers(aiAnswer);
-  for (const token of used) {
-    const val = Number(token);
-    if (!allowed.has(val)) {
+  const textLower = String(aiAnswer || '').toLowerCase();
+  const batter = factsPayload?.batter || factsPayload?.topBatter;
+  const bowler = factsPayload?.bowler || factsPayload?.topBowler;
+  const records = [];
+  for (const [role, players] of [
+    ['batter', allFacts?.batters],
+    ['bowler', allFacts?.bowlers],
+    ['batter', batter ? [batter] : []],
+    ['bowler', bowler ? [bowler] : []],
+  ]) {
+    for (const player of Array.isArray(players) ? players : []) {
+      if (!player || typeof player.name !== 'string' || !player.name.trim()) continue;
+      const existingIndex = records.findIndex(
+        (record) =>
+          record.role === role &&
+          record.player.name.toLowerCase() === player.name.toLowerCase() &&
+          record.player.innings === player.innings
+      );
+      const record = {
+        role,
+        player,
+        isTarget: player === batter || player === bowler,
+      };
+      if (existingIndex === -1) records.push(record);
+      else if (record.isTarget) records[existingIndex] = record;
+    }
+  }
+
+  const playerMetrics = collectPlayerMetricMatches(textLower, records);
+  if (!playerMetrics.valid) {
+    return { valid: false, inventedToken: playerMetrics.inventedToken };
+  }
+  for (const value of playerMetrics.verified) allowed.add(value);
+
+  for (const token of extractNumbers(aiAnswer)) {
+    if (!allowed.has(Number(token))) {
       return { valid: false, inventedToken: token };
     }
   }
+
   return { valid: true, inventedToken: null };
 }
 
@@ -721,7 +931,7 @@ export async function answerMatchQuestion(matchId, question, options = {}) {
 
       const cleaned = String(aiRaw || '').replace(/\s+/g, ' ').trim();
       if (cleaned) {
-        const check = verifyNoInventedNumbers(cleaned, plan.factsPayload, plan.draft);
+        const check = verifyNoInventedNumbers(cleaned, plan.factsPayload, plan.draft, facts);
         if (check.valid) {
           return {
             answer: cleaned,

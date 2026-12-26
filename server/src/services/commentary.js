@@ -2,7 +2,9 @@ import { generateText, isAiConfigured } from './ai/index.js';
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_AI_COMMENTARY_PER_MIN = 20;
+const AI_COMMENTARY_COOLDOWN_MS = 15_000;
 const recentAiTimestamps = [];
+let lastProductionAiCallAt = Number.NEGATIVE_INFINITY;
 
 function canUseAiCommentary() {
   const now = Date.now();
@@ -18,6 +20,7 @@ function recordAiCommentaryCall() {
 
 export function resetCommentaryRateLimit() {
   recentAiTimestamps.length = 0;
+  lastProductionAiCallAt = Number.NEGATIVE_INFINITY;
 }
 
 export function extractBallDataForCommentary(ball) {
@@ -163,10 +166,15 @@ export function sanitizeOneLine(text) {
 
 export async function generateBallCommentary(ballInput, options = {}) {
   const ballOnly = extractBallDataForCommentary(ballInput);
-  const aiFn = options.aiFn || generateText;
-  const aiAvailable = options.aiFn ? true : isAiConfigured();
+  const hasInjectedAiFn = typeof options.aiFn === 'function';
+  const aiFn = hasInjectedAiFn ? options.aiFn : generateText;
+  const aiAvailable = hasInjectedAiFn || isAiConfigured();
+  const now = Date.now();
+  const productionCooldownElapsed =
+    hasInjectedAiFn || now - lastProductionAiCallAt >= AI_COMMENTARY_COOLDOWN_MS;
 
-  if (aiAvailable && canUseAiCommentary()) {
+  if (aiAvailable && productionCooldownElapsed && canUseAiCommentary()) {
+    if (!hasInjectedAiFn) lastProductionAiCallAt = now;
     recordAiCommentaryCall();
     try {
       const raw = await aiFn({

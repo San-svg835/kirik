@@ -25,6 +25,7 @@ export function createRedisPubSub({
   let publisher = null;
   let subscriber = null;
   let connected = false;
+  let closing = false;
   const remoteHandlers = new Set();
   const ownedLeases = new Map();
 
@@ -32,21 +33,36 @@ export function createRedisPubSub({
     if (!redisUrl) {
       return { connected: false, reason: 'REDIS_URL not configured' };
     }
+    closing = false;
 
     try {
       publisher = clientFactory({
         url: redisUrl,
         socket: {
           connectTimeout: 1500,
-          reconnectStrategy: false,
+          reconnectStrategy: (retries) => (closing ? false : Math.min(5000, Math.max(250, retries * 250))),
         },
       });
       subscriber = publisher.duplicate();
 
+      publisher.on('ready', () => {
+        connected = Boolean(publisher?.isOpen && subscriber?.isOpen);
+      });
+      subscriber.on('ready', () => {
+        connected = Boolean(publisher?.isOpen && subscriber?.isOpen);
+      });
+      publisher.on('end', () => {
+        connected = false;
+      });
+      subscriber.on('end', () => {
+        connected = false;
+      });
       publisher.on('error', (err) => {
+        connected = false;
         console.error('[redis pub error]', err.message);
       });
       subscriber.on('error', (err) => {
+        connected = false;
         console.error('[redis sub error]', err.message);
       });
 
@@ -167,6 +183,7 @@ export function createRedisPubSub({
   }
 
   async function close() {
+    closing = true;
     await Promise.all([...ownedLeases.values()].map((lease) => lease.release()));
     connected = false;
     const tasks = [];

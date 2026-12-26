@@ -9,11 +9,13 @@ const QUICK_QUESTIONS = [
 ];
 
 export function AskMatchPanel({ matchId = 'demo', onAsk }) {
+  const normalizedMatchId = String(matchId || 'demo').toLowerCase();
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState('');
-  const [qaHistory, setQaHistory] = useState([]);
+  const [qaHistoryByMatch, setQaHistoryByMatch] = useState({});
+  const qaHistory = qaHistoryByMatch[normalizedMatchId] || [];
 
   const SpeechRecognition =
     typeof window !== 'undefined'
@@ -52,11 +54,17 @@ export function AskMatchPanel({ matchId = 'demo', onAsk }) {
         .slice(0, 6)
         .reverse()
         .map(({ question, answer }) => ({ question, answer }));
-      const res = await onAsk(cleaned, matchId, history);
-      setQaHistory((prev) => [
-        { id: `${Date.now()}-${prev.length}`, question: cleaned, answer: res.answer },
-        ...prev,
-      ]);
+      const res = await onAsk(cleaned, normalizedMatchId, history);
+      setQaHistoryByMatch((prev) => {
+        const current = prev[normalizedMatchId] || [];
+        return {
+          ...prev,
+          [normalizedMatchId]: [
+            { id: `${Date.now()}-${current.length}`, question: cleaned, answer: res.answer },
+            ...current,
+          ],
+        };
+      });
       setQuestion('');
     } catch (err) {
       setError(err.message || 'Unable to answer right now');

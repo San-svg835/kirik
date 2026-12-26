@@ -5,6 +5,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { createRedisPubSub } from './config/redis.js';
 import {
   ensureDemoMatch,
+  normalizeSimulationInterval,
   onBallSimulated,
   setSimulatorLeaseProvider,
   startSimulatorLoop,
@@ -26,8 +27,10 @@ async function start() {
     setRemotePublisher((event) => redisBus.publish(event));
     redisBus.onRemoteEvent((event) => deliverLocalEvent(event));
     console.log(`Redis pub/sub connected (${redisStatus.channel}, instance=${redisStatus.instanceId})`);
+  } else if (process.env.REDIS_URL) {
+    console.warn(`Redis configured but unavailable (${redisStatus.reason}); simulator will wait for Redis lease`);
   } else {
-    console.log(`Redis pub/sub inactive (${redisStatus.reason}); running in single-instance mode`);
+    console.log(`Redis not configured (${redisStatus.reason}); running in single-instance mode`);
   }
 
   // Ensure both simultaneous live demo matches & directory records exist
@@ -35,15 +38,25 @@ async function start() {
   const demo2 = await ensureDemoMatch('demo-2');
   await ensureDirectorySeeded();
   const simulatorEnabled = process.env.SIMULATOR_ENABLED !== 'false';
-  const intervalMs = Number(process.env.SIMULATOR_INTERVAL_MS) || 2500;
+  const defaultIntervalMs = normalizeSimulationInterval('demo', process.env.SIMULATOR_INTERVAL_MS, 2500);
   if (simulatorEnabled) {
     if (demo1.simulatorEnabled) {
-      startSimulatorLoop('demo', demo1.simulationSpeedMs || intervalMs);
-      console.log(`Simulator [demo] resumed at seq=${demo1.currentSeq}, cycleId=${demo1.cycleId}`);
+      const demo1Interval = normalizeSimulationInterval('demo', demo1.simulationSpeedMs, defaultIntervalMs);
+      if (demo1.simulationSpeedMs !== demo1Interval) {
+        demo1.simulationSpeedMs = demo1Interval;
+        await demo1.save();
+      }
+      startSimulatorLoop('demo', demo1Interval);
+      console.log(`Simulator [demo] resumed at seq=${demo1.currentSeq}, cycleId=${demo1.cycleId} (${demo1Interval}ms)`);
     }
     if (demo2.simulatorEnabled) {
-      startSimulatorLoop('demo-2', demo2.simulationSpeedMs || intervalMs);
-      console.log(`Simulator [demo-2] resumed at seq=${demo2.currentSeq}, cycleId=${demo2.cycleId}`);
+      const demo2Interval = normalizeSimulationInterval('demo-2', demo2.simulationSpeedMs, defaultIntervalMs);
+      if (demo2.simulationSpeedMs !== demo2Interval) {
+        demo2.simulationSpeedMs = demo2Interval;
+        await demo2.save();
+      }
+      startSimulatorLoop('demo-2', demo2Interval);
+      console.log(`Simulator [demo-2] resumed at seq=${demo2.currentSeq}, cycleId=${demo2.cycleId} (${demo2Interval}ms)`);
     }
   } else {
     console.log(`Demo simulators disabled on this instance (SIMULATOR_ENABLED=${process.env.SIMULATOR_ENABLED})`);
