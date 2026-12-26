@@ -1,109 +1,228 @@
-# Krikbuzz Live
+# 🏏 Krikbuzz Live
 
-Mobile-first live cricket platform featuring realtime WebSocket ball-by-ball scores, fan over predictions & leaderboard, moderated chat, per-ball AI commentary, and fact-grounded **Ask the Match**.
+### Every ball matters. Every insight counts.
 
-## Tech Stack
-- **Frontend**: React 18, Vite 6, Tailwind CSS (midnight-indigo & electric-violet dark theme)
-- **Backend**: Node.js (ESM), Express, native WebSockets (`ws`)
-- **Database**: MongoDB Atlas (Mongoose)
-- **AI**: Provider-agnostic interface (`AI_PROVIDER=gemini|groq|openrouter`) with deterministic fallbacks
+**Krikbuzz Live** is an AI-powered, real-time cricket match centre that brings together ball-by-ball match simulation, live score updates, fan engagement and intelligent cricket insights in one platform.
 
-## Quick Start (Local)
+<p align="center">
+  <a href="https://krikbuzz-phi.vercel.app/"><strong>🚀 LIVE APPLICATION</strong></a>
+  &nbsp; | &nbsp;
+  <a href="https://github.com/San-svg835/kirik"><strong>GITHUB REPOSITORY</strong></a>
+</p>
 
-1. **Install dependencies**
-   ```bash
-   npm run install:all
-   ```
+---
 
-2. **Configure environment**
-   Copy `.env.example` to `.env` and fill in your secrets (never commit `.env`):
-   - `MONGODB_URI` — MongoDB Atlas connection string
-   - `JWT_SECRET` — long random string
-   - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` — for seeding the admin account
-   - `GEMINI_API_KEY` (optional) — or set `AI_PROVIDER=groq` / `openrouter` with the matching key
+## Overview
 
-3. **Seed the admin account**
-   ```bash
-   npm run seed:admin
-   ```
+Traditional cricket scorecards tell fans what happened. Krikbuzz Live aims to make following a match more interactive by combining a continuously running ball-by-ball simulation with real-time updates and AI-powered match intelligence.
 
-4. **Run server and client**
-   ```bash
-   # Terminal 1 (API + WS on http://localhost:5000 & ws://localhost:5000/ws)
-   npm run dev:server
+Fans can follow match progress, participate through predictions, receive AI-generated commentary and ask questions about the ongoing match.
 
-   # Terminal 2 (Vite dev server on http://localhost:5173)
-   npm run dev:client
-   ```
+The platform combines real-time technology with AI to create a more engaging cricket experience.
 
-## Testing & Verification
+## Key Features
 
-```bash
-# Run unit, integration, WS replay, and Section 4 contract tests
-npm test --prefix server
+### 🏏 Real-Time Match Centre
+- Ball-by-ball cricket match simulation.
+- Live score and match-state updates.
+- Real-time communication using WebSockets.
+- Persistent match state and recovery after backend restarts.
+- Match statistics and live match information.
 
-# Run 50-client WebSocket delivery/order/replay load test
-npm run load-test --prefix server
+### 🤝 Fan Engagement
+- Fan-submitted match predictions.
+- Over-by-over prediction experience.
+- Prediction scoring and leaderboard.
+- Interactive match chat.
+- Favourite teams and players.
 
-# Run against a deployed server
-node server/src/scripts/loadTestWs.js --clients 50 --match demo --url wss://<your-api-host>/ws
+### 🤖 AI-Powered Cricket Intelligence
 
-# Build frontend for production
-npm run build --prefix client
+**AI Ball Commentary**
+- Generates commentary based on actual simulated match events.
+- Uses current match context to produce relevant cricket commentary.
+- Processes generated responses before displaying them.
+
+**Ask Match**
+- AI-powered assistant for questions about the ongoing match.
+- Uses available live match context to generate relevant answers.
+- Helps fans understand scores, match situations and player performances.
+
+### 📊 Match Insights & Management
+- Team and player profiles.
+- Tournament information and standings.
+- Match discovery and filtering.
+- Administrative dashboard for platform management.
+
+## AI Integration
+
+Krikbuzz Live integrates Google Gemini into its match experience.
+
+| AI Component | Purpose |
+|---|---|
+| AI Ball Commentary | Generates event-aware commentary during match simulation. |
+| Ask Match | Answers user questions using available match context. |
+
+### AI Architecture
+
+The backend uses a provider-based AI service architecture, allowing supported providers to be configured through environment variables.
+
+AI-generated responses are processed and verified by the application before being presented to users.
+
+**AI usage disclosure:** Google Gemini is used at runtime for AI commentary and Ask Match responses. AI-generated content is not treated as authoritative match data. The underlying simulator and stored match state remain the source of match information.
+
+## Technology Stack
+
+| Component | Technologies |
+|---|---|
+| Frontend | React 18, Vite, Tailwind CSS |
+| Backend | Node.js, Express.js |
+| Database | MongoDB Atlas, Mongoose |
+| Real-time communication | WebSockets (`ws`) |
+| Authentication | JWT, bcryptjs |
+| AI integration | Google Gemini, provider-based AI services |
+| Frontend deployment | Vercel |
+| Backend deployment | Render |
+
+## System Architecture
+
+Krikbuzz Live follows a client-server architecture.
+
+1. The React frontend provides the match-centre interface and fan interactions.
+2. The Express backend handles authentication, APIs and application services.
+3. The match simulator generates ball-by-ball events.
+4. MongoDB stores application data and persistent match state.
+5. WebSockets distribute real-time updates to connected clients.
+6. The AI service uses match context to generate commentary and answer user questions.
+
+For the architecture diagram, data model and design trade-offs, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
+## API & WebSocket Documentation
+
+Krikbuzz Live exposes REST APIs and WebSocket endpoints for authentication, match simulation, real-time score updates, fan predictions, AI interactions and administration.
+
+For the complete list of endpoints, HTTP methods, access requirements, request formats and WebSocket events, refer to **[API Documentation](docs/API.md)**.
+
+## Live Deployment
+
+| Component | Deployment |
+|---|---|
+| Frontend | [Vercel Application](https://krikbuzz-phi.vercel.app/) |
+| Backend | [Render API](https://krikbuzz-8k6g.onrender.com) |
+| Database | MongoDB Atlas |
+
+### Deployment Availability Note
+
+The backend is hosted on Render's free tier. After a period of inactivity, the service may enter a sleep state.
+
+The first request after inactivity may take approximately one minute while the backend wakes up. Please allow the application time to reconnect and load match data.
+
+The simulator uses persisted match state to support recovery after backend restarts. Live updates and AI features depend on the backend and their respective services being operational.
+
+## Verification & Testing
+
+The project includes testing utilities and verification for application behaviour.
+
+- Backend automated test suite.
+- Frontend production build verification.
+- WebSocket load-testing utility.
+- API and WebSocket endpoint documentation.
+- Deployed backend health endpoint.
+
+## Project Structure
+
+```text
+krikbuzz/
+│
+├── client/                 # React frontend
+│   ├── src/
+│   ├── public/
+│   └── package.json
+│
+├── server/                 # Node.js backend
+│   ├── src/
+│   │   ├── config/
+│   │   ├── models/
+│   │   ├── routes/
+│   │   ├── services/
+│   │   └── scripts/
+│   └── package.json
+│
+├── docs/
+│   └── API.md
+│
+├── .env.example
+├── .gitignore
+├── ARCHITECTURE.md
+└── README.md
 ```
 
-To run tests against a real MongoDB database instead of in-memory stubs, pass `MONGODB_TEST_URI`:
+## Running Locally
+
+### Prerequisites
+- Node.js and npm
+- MongoDB connection string
+- Gemini API key for Gemini-powered features
+
+### 1. Clone the repository
+
 ```bash
-MONGODB_TEST_URI="mongodb+srv://..." npm test --prefix server
+git clone https://github.com/San-svg835/kirik.git
+cd kirik
 ```
+
+### 2. Install dependencies
+
+```bash
+npm install --prefix server
+npm install --prefix client
+```
+
+### 3. Configure environment variables
+
+Create a local `.env` file using `.env.example` as a reference.
+
+Configure the required database, authentication, admin and AI provider variables.
+
+For frontend development, configure `VITE_API_URL` and `VITE_WS_URL` in the frontend build environment.
+
+Never commit actual credentials or API keys.
+
+### 4. Create the admin account
+npm run seed:admin --prefix server
+
+### 5. Start the backend
+
+cd server
+npm run dev
+
+### 6. Start the frontend
+
+In a separate terminal:
+cd client
+npm run dev
+
+
+The local application is available at:
+http://localhost:5173
+
+The backend runs at:
+
+http://localhost:5000
+
+## Security
+
+- Passwords are hashed before storage.
+- JWT-based authentication protects restricted operations.
+- Environment variables are used for sensitive configuration.
+- API access is configured using allowed frontend origins.
+- Chat includes rate limiting and moderation.
+
 
 ## Documentation
-- Full API & WebSocket contract: [docs/API.md](./docs/API.md)
 
-## Deployment Guide (HTTPS + WSS)
-
-### 1. Database — MongoDB Atlas
-1. Create a free M0 cluster in MongoDB Atlas.
-2. Create a database user and copy the `mongodb+srv://...` URI.
-3. Under **Network Access**, allow your backend host's IP (or `0.0.0.0/0` for PaaS platforms with dynamic IPs).
-
-### 2. Backend (Node + WebSockets) — Render / Railway / Fly.io
-1. Deploy the `server/` directory as a **Web Service** (these hosts terminate TLS automatically, providing both **HTTPS** and **WSS** on the same domain).
-2. Build command: `npm install`
-3. Start command: `npm start`
-4. Set environment variables:
-   - `NODE_ENV=production`
-   - `PORT=5000` (or let the platform inject `PORT`)
-   - `MONGODB_URI=<your-atlas-uri>`
-   - `JWT_SECRET=<strong-random-secret>`
-   - `CLIENT_ORIGIN=https://<your-frontend-domain>`
-   - `SIMULATOR_ENABLED=true`
-   - `AI_PROVIDER=gemini` (and `GEMINI_API_KEY=<key>` if using AI)
-5. Run `npm run seed:admin` once via the host shell (with `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` set).
-6. Verify:
-   - `GET https://<your-api-host>/api/health` returns `{ "status": "ok" }`
-   - `node server/src/scripts/loadTestWs.js --clients 50 --match demo --url wss://<your-api-host>/ws`
-
-### 3. Frontend (React + Vite) — Vercel / Netlify
-1. Import the repo and set **Root Directory** to `client`.
-2. Build command: `npm run build`, Output directory: `dist`.
-3. Set environment variables:
-   - `VITE_API_URL=https://<your-api-host>`
-   - `VITE_WS_URL=wss://<your-api-host>/ws`
-4. Deploy and update `CLIENT_ORIGIN` on the backend to match the deployed HTTPS frontend URL.
-
-## Build Phases Status
-- [x] **Phase 1**: Project setup, health check & authentication
-- [x] **Phase 2**: Data models, simulator & scoreboard
-- [x] **Phase 3**: Native WebSocket (`ws`), replay buffering & 50-client test
-- [x] **Phase 4**: Predictions, locking, unique DB index, 10/3/0 scoring & leaderboard
-- [x] **Phase 5**: Chat room, 5/10s rate limit (`429`) & moderation (`422`)
-- [x] **Phase 6**: Per-ball commentary (`seq`-linked) & fact-grounded Ask the Match
-- [x] **Phase 7**: Accessibility/UI polish, contract tests, README, API docs & deploy guide
-- [x] **Phase 8**: Redis pub/sub scaling & 3-highlight innings summaries
-- [x] **Phase 9**: Live polls & chat extras (replies, reactions, presence, pinned announcements)
-- [x] **Phase 10**: Scorecards & analytics (batting/bowling, partnerships, FoW, charts, location guards)
-- [x] **Phase 11**: Discovery filters, calendar, tournament centre, teams, players & H2H sample data
-- [x] **Phase 12**: Match preview/review, labelled heuristic estimates & DLS verified-table guard
+- [Architecture & Design Decisions](ARCHITECTURE.md)
+- [API & WebSocket Documentation](docs/API.md)
+- [Environment Variable Template](.env.example)
 - [x] **Phase 13 (bonus)**: Wicket push notifications, installable PWA with offline scorecard, voice Ask the Match
 - [ ] **Final Deployment**: Pending UI updates
