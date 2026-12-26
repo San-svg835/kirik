@@ -54,6 +54,17 @@ The platform combines real-time technology with AI to create a more engaging cri
 - Match discovery and filtering.
 - Administrative dashboard for platform management.
 
+ ## 📲 Install Krikbuzz Live
+
+Krikbuzz Live can be installed as an app on supported devices and browsers.
+
+1. Open the [Krikbuzz Live website](https://krikbuzz-phi.vercel.app/).
+2. **Desktop:** Click the install icon in the browser's address bar, or select **Install Krikbuzz Live** from the browser menu.
+3. **Android:** Open the website in Chrome, tap the three-dot menu, and select **Install app** or **Add to Home screen**.
+4. **iOS:** Open the website in Safari, tap **Share**, select **Add to Home Screen**, and confirm.
+
+Once installed, Krikbuzz Live can be launched from your device's home screen or app launcher.
+
 ## AI Integration
 
 Krikbuzz Live integrates Google Gemini into its match experience.
