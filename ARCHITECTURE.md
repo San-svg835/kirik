@@ -179,6 +179,12 @@ The application is deployed using separate frontend and backend services.
 | MongoDB Atlas | Provides persistent database storage. |
 | Google Gemini API | Provides AI-generated responses and commentary. |
 
+### Progressive Web App (PWA)
+
+Krikbuzz Live supports installation on compatible devices and browsers, allowing users to launch the application from their home screen or desktop app launcher.
+
+The installation experience uses the browser's PWA capabilities.
+
 ### Deployment Configuration
 
 The frontend uses environment variables to identify the backend API and WebSocket URLs.
