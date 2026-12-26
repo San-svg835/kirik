@@ -24,7 +24,7 @@ Google Gemini powers AI-generated ball-by-ball commentary and the Ask Match assi
 ## 3. System Components
 ## System Architecture Diagram
 
-![Krikbuzz Live System Architecture](docs/images/architecture.png)
+![Krikbuzz Live System Architecture](docs/architecture.png)
 
 ### 3.1 Frontend
 
